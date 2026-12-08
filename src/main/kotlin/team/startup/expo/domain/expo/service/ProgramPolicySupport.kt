@@ -42,6 +42,7 @@ class ProgramPolicySupport(
     private val mapper: ObjectMapper,
     private val forms: ProgramFormChangeRepository,
     private val events: ExpoEventSupport,
+    private val categories: ProgramCategorySupport,
 ) {
     private val pendingForms = ThreadLocal<MutableList<ProgramDefinition>>()
     private val checkedForms = ThreadLocal<Map<Any, FormCheck>>()
@@ -64,6 +65,10 @@ class ProgramPolicySupport(
             policy = policy(program.policyJson),
             revision = program.revision,
             place = program.place,
+            categoryId = program.categoryId,
+            entryTimeCheck = program.entryTimeCheck,
+            recordsLeave = program.recordsLeave,
+            personType = program.personType,
         )
 
     fun definition(program: TrainingProgram): ProgramDefinition =
@@ -79,6 +84,10 @@ class ProgramPolicySupport(
             policy(program.policyJson),
             program.revision,
             place = program.place,
+            categoryId = program.categoryId,
+            entryTimeCheck = program.entryTimeCheck,
+            recordsLeave = program.recordsLeave,
+            personType = program.personType,
         )
 
     fun ensureAvailable(
@@ -116,6 +125,7 @@ class ProgramPolicySupport(
         category: Category?,
         policy: ProgramPolicyRequest?,
         place: String? = null,
+        categoryId: Long? = null,
     ): ProgramDefinition {
         ensureAvailable(expoId)
         val group = policy?.groupId ?: UUID.randomUUID()
@@ -136,7 +146,7 @@ class ProgramPolicySupport(
                 place?.trim()?.takeIf {
                     it.isNotEmpty()
                 },
-            )
+            ).let { categories.apply(it, categoryId) }
         validateLabels(result)
         validate(result, policy?.groupId)
         return result
@@ -151,21 +161,23 @@ class ProgramPolicySupport(
         policy: ProgramPolicyRequest?,
         revision: Long?,
         place: String? = null,
+        categoryId: Long? = null,
     ): ProgramMutation? {
         if ((current.policy != null || policy != null) && revision == null) {
             throw ExpectedException(HttpStatus.BAD_REQUEST, "프로그램 정책 변경에는 revision이 필요합니다.")
         }
         val group = policy?.groupId ?: current.groupId
         val desired =
-            current.copy(
-                title = title,
-                place = if (place == null) current.place else place.trim().takeIf { it.isNotEmpty() },
-                startedAt = storedIfSameTime(startedAt, current.startedAt),
-                endedAt = storedIfSameTime(endedAt, current.endedAt),
-                category = category,
-                groupId = group,
-                policy = policy?.copy(groupId = group) ?: current.policy,
-            )
+            current
+                .copy(
+                    title = title,
+                    place = if (place == null) current.place else place.trim().takeIf { it.isNotEmpty() },
+                    startedAt = storedIfSameTime(startedAt, current.startedAt),
+                    endedAt = storedIfSameTime(endedAt, current.endedAt),
+                    category = category,
+                    groupId = group,
+                    policy = policy?.copy(groupId = group) ?: current.policy,
+                ).let { categories.apply(it, categoryId) }
         if (revision != null && revision != current.revision) {
             if (revision == current.revision - 1 && desired == current) return null
             conflict("프로그램 버전이 변경됐습니다. 다시 조회해 주세요.")

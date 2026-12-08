@@ -102,7 +102,25 @@ class TrainingProgramHttpContractTests {
             .fromString(program.get("groupId").asString())
             .toString() shouldBe program.get("groupId").asString()
         program.get("featureEnabled").asBoolean() shouldBe true
-        listOf("expoId", "programType", "groupId", "policy", "revision", "pendingRevision", "place", "featureEnabled").forEach {
+        // 카테고리 없는 연수는 지금의 출석 동작(입실 시간 검사 없음, 퇴장 기록, 연수자)을 규칙으로 싣는다.
+        program.get("categoryId").isNull shouldBe true
+        program.get("entryTimeCheck").asBoolean() shouldBe false
+        program.get("recordsLeave").asBoolean() shouldBe true
+        program.get("personType").asString() shouldBe "TRAINEE"
+        listOf(
+            "expoId",
+            "programType",
+            "groupId",
+            "policy",
+            "revision",
+            "pendingRevision",
+            "place",
+            "featureEnabled",
+            "categoryId",
+            "entryTimeCheck",
+            "recordsLeave",
+            "personType",
+        ).forEach {
             program.remove(it)
         }
         program.toString() shouldBe

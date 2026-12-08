@@ -141,6 +141,10 @@ class ApplyProgramChangeServiceImpl(
                                             policyJson = support.json(definition.policy),
                                             place = definition.place,
                                             revision = definition.revision,
+                                            categoryId = definition.categoryId,
+                                            entryTimeCheck = definition.entryTimeCheck,
+                                            recordsLeave = definition.recordsLeave,
+                                            personType = definition.personType,
                                         ),
                                     )
                                 requireNotNull(saved.id)
@@ -160,6 +164,10 @@ class ApplyProgramChangeServiceImpl(
                                             policyJson = support.json(definition.policy),
                                             place = definition.place,
                                             revision = definition.revision,
+                                            categoryId = definition.categoryId,
+                                            entryTimeCheck = definition.entryTimeCheck,
+                                            recordsLeave = definition.recordsLeave,
+                                            personType = definition.personType,
                                         ),
                                     )
                                 requireNotNull(saved.id)

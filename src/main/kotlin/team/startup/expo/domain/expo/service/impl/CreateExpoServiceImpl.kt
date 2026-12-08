@@ -17,6 +17,7 @@ import team.startup.expo.domain.expo.service.AdminAccessSupport
 import team.startup.expo.domain.expo.service.CreateExpoService
 import team.startup.expo.domain.expo.service.ExpoEventSupport
 import team.startup.expo.domain.expo.service.ExpoFeatureSupport
+import team.startup.expo.domain.expo.service.ProgramCategorySupport
 import team.startup.expo.domain.expo.service.ProgramPolicySupport
 import team.startup.expo.domain.image.service.AttachExpoImageService
 import team.startup.expo.domain.standard.repository.StandardProgramRepository
@@ -41,6 +42,7 @@ class CreateExpoServiceImpl(
     private val members: ExpoMemberRepository,
     private val events: ExpoEventSupport,
     private val features: ExpoFeatureSupport,
+    private val categories: ProgramCategorySupport,
 ) : CreateExpoService {
     override fun execute(request: CreateExpoRequest): CreateExpoResponse {
         // 폼 검증을 트랜잭션 밖에서 먼저 하도록 ID를 미리 만든다.
@@ -69,6 +71,7 @@ class CreateExpoServiceImpl(
                         preregisterNonTeacherCapacity = request.preregisterNonTeacherCapacity,
                     )
                 expoRepository.saveAndFlush(expo)
+                categories.seedDefaults(expo.id)
                 features.initialize(
                     expo.id,
                     request.addStandardProRequestDto.isNotEmpty(),
