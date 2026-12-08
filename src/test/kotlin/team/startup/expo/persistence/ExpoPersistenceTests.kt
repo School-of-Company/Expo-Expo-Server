@@ -369,7 +369,7 @@ class ExpoPersistenceTests {
         flyway
             .info()
             .current()
-            .version.version shouldBe "45"
+            .version.version shouldBe "46"
 
         expoRepository.count() shouldBe 1L
         jdbcTemplate.queryForObject(
@@ -563,10 +563,32 @@ class ExpoPersistenceTests {
                     ) shouldBe 0L
                     val standard = upgradeJdbc.queryForMap("SELECT * FROM preregister_upgrade.tb_standard_program WHERE id=42")
                     val training = upgradeJdbc.queryForMap("SELECT * FROM preregister_upgrade.tb_training_program WHERE id=42")
+                    // V36 장소와 V46 카테고리·출석 규칙 열만 새로 생긴다.
+                    val programColumns = listOf("place", "category_id", "entry_time_check", "records_leave", "person_type")
                     if (target >= 27) {
-                        standard - "place" shouldBe standardBefore
-                        training - "place" shouldBe trainingBefore
+                        standard - programColumns shouldBe standardBefore
+                        training - programColumns shouldBe trainingBefore
                     }
+                    // V46: 기존 프로그램은 지금의 출석 동작을 규칙으로 갖고, 기존 박람회에는 기본 카테고리 6개가 생긴다.
+                    listOf(
+                        standard["category_id"],
+                        standard["entry_time_check"],
+                        standard["records_leave"],
+                        standard["person_type"],
+                    ) shouldBe
+                        listOf(null, true, true, "PARTICIPANT")
+                    listOf(
+                        training["category_id"],
+                        training["entry_time_check"],
+                        training["records_leave"],
+                        training["person_type"],
+                    ) shouldBe
+                        listOf(null, false, true, "TRAINEE")
+                    upgradeJdbc.queryForList(
+                        "SELECT name FROM preregister_upgrade.tb_program_category WHERE expo_id=? ORDER BY sort_order",
+                        String::class.java,
+                        EXPO_ID,
+                    ) shouldBe listOf("강연·세미나", "체험", "워크숍", "연수", "상담·멘토링", "공연·행사")
                     upgradeJdbc.queryForObject(
                         "SELECT count(*) FROM preregister_upgrade.tb_program_form_guard WHERE id=1",
                         Long::class.java,

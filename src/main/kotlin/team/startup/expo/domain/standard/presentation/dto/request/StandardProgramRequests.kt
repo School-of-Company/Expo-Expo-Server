@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Positive
 import org.hibernate.validator.constraints.CodePointLength
 import team.startup.expo.domain.expo.presentation.dto.request.NOTICE_PLACE_MAX_LENGTH
 import team.startup.expo.domain.expo.presentation.dto.request.PROGRAM_TITLE_MAX_LENGTH
@@ -27,6 +28,14 @@ data class AddStandardProgramRequest(
     @field:CodePointLength(max = NOTICE_PLACE_MAX_LENGTH)
     @field:Schema(description = "Optional place: omitted/null preserves on update; blank clears; max 255 UTF-16 units, no control chars")
     val place: String? = null,
+    @field:Positive
+    @field:Schema(
+        description =
+            "같은 박람회의 프로그램 카테고리 식별자. 주면 카테고리의 출석 규칙을 복사합니다. " +
+                "생성에서 생략하면 프로그램 유형의 기본 규칙, 수정에서 생략하면 현재 카테고리와 규칙을 유지합니다.",
+        example = "1",
+    )
+    val categoryId: Long? = null,
 )
 
 data class UpdateStandardProgramRequest(
@@ -51,6 +60,14 @@ data class UpdateStandardProgramRequest(
     @field:CodePointLength(max = NOTICE_PLACE_MAX_LENGTH)
     @field:Schema(description = "Optional place: omitted/null preserves on update; blank clears; max 255 UTF-16 units, no control chars")
     val place: String? = null,
+    @field:Positive
+    @field:Schema(
+        description =
+            "같은 박람회의 프로그램 카테고리 식별자. 주면 카테고리의 출석 규칙을 복사합니다. " +
+                "생성에서 생략하면 프로그램 유형의 기본 규칙, 수정에서 생략하면 현재 카테고리와 규칙을 유지합니다.",
+        example = "1",
+    )
+    val categoryId: Long? = null,
 )
 
 data class ApplyStandardProgramsRequest(

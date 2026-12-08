@@ -61,6 +61,7 @@ class UpdateExpoServiceImpl(
                         p.policy,
                         p.revision,
                         p.place,
+                        p.categoryId,
                     )
                 }
                 request.updateTrainingProRequestDto.mapNotNullTo(mutations) { p ->
@@ -75,6 +76,7 @@ class UpdateExpoServiceImpl(
                         p.policy,
                         p.revision,
                         p.place,
+                        p.categoryId,
                     )
                 }
                 standard.filterKeys { it !in standardIds }.values.forEach { mutations += ProgramMutation(policies.definition(it), null) }
@@ -95,11 +97,15 @@ class UpdateExpoServiceImpl(
         policy: ProgramPolicyRequest?,
         revision: Long?,
         place: String?,
+        categoryId: Long?,
     ): ProgramMutation? =
         if (current == null) {
-            ProgramMutation(null, policies.create(expoId, type, title, startedAt.toString(), endedAt.toString(), category, policy, place))
+            ProgramMutation(
+                null,
+                policies.create(expoId, type, title, startedAt.toString(), endedAt.toString(), category, policy, place, categoryId),
+            )
         } else {
-            policies.update(current, title, startedAt.toString(), endedAt.toString(), category, policy, revision, place)
+            policies.update(current, title, startedAt.toString(), endedAt.toString(), category, policy, revision, place, categoryId)
         }
 
     private fun validateIds(

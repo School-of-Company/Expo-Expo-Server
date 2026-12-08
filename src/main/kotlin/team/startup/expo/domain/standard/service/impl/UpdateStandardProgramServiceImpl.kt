@@ -38,6 +38,7 @@ class UpdateStandardProgramServiceImpl(
                         request.policy,
                         request.revision,
                         place = request.place,
+                        categoryId = request.categoryId,
                     )
                 ProgramChangePayload(listOfNotNull(mutation))
             } ?: return

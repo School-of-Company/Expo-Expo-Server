@@ -55,6 +55,7 @@ class TrainingProgramCreationSupport(
                                 request.category,
                                 request.policy,
                                 place = request.place,
+                                categoryId = request.categoryId,
                             )
                         toEntity(expo, definition)
                     },
@@ -84,5 +85,9 @@ class TrainingProgramCreationSupport(
             groupId = definition.groupId,
             policyJson = policies.json(definition.policy),
             place = definition.place,
+            categoryId = definition.categoryId,
+            entryTimeCheck = definition.entryTimeCheck,
+            recordsLeave = definition.recordsLeave,
+            personType = definition.personType,
         )
 }
