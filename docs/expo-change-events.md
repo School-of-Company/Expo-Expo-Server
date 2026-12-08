@@ -59,7 +59,11 @@
       "policy": null,
       "place": "1관",
       "revision": 1,
-      "pendingRevision": null
+      "pendingRevision": null,
+      "categoryId": 3,
+      "entryTimeCheck": true,
+      "recordsLeave": true,
+      "personType": "PARTICIPANT"
     }
   ],
   "trainingPrograms": [
@@ -73,7 +77,11 @@
       "policy": null,
       "place": null,
       "revision": 1,
-      "pendingRevision": null
+      "pendingRevision": null,
+      "categoryId": null,
+      "entryTimeCheck": false,
+      "recordsLeave": true,
+      "personType": "TRAINEE"
     }
   ],
   "preregisterSessions": [
@@ -110,6 +118,8 @@
 | `expo.programChangePending`    | 진행 중인 프로그램 변경(`tb_program_change` 행)이 있다. 이 동안 Expo는 프로그램 조회(`GET .../standard-programs/{id}`, `POST .../training-programs/batch`)를 409로 답한다(`ProgramPolicySupport.ensureAvailable`). 박람회 단위라 바뀌는 프로그램이 없는 변경(박람회 수정, 새 프로그램 추가)도 `true`다. 필드가 없는 예전 메시지는 `false`로 읽는다. |
 | `expo.features`                | 모든 기능 키를 카탈로그 순서로 담은 배열 `{key, configuredEnabled, effectiveEnabled}`(위 예시는 일부만 보인다). `/internal/expo/{id}`의 `features`와 같은 모양이며 정책 판단은 `effectiveEnabled`만 쓴다. 같은 트랜잭션의 커밋 직전 값이다. 키 목록과 의미는 [기능 설정](expo-feature-settings.md). 필드가 없는 예전 메시지는 "알 수 없음"으로 읽고 OFF·ON 어느 쪽으로도 채우지 않는다. 신규 쓰기 허용 판단에는 이 projection이 아니라 `GET /internal/expo/{id}`를 쓴다. |
 | `expo.featureRevision`         | 기능 설정 revision. 기능 선택값이 실제로 바뀔 때만 1 늘어난다. 필드가 없는 예전 메시지는 `0`으로 읽는다. |
+| 프로그램 `categoryId`          | 박람회별 프로그램 카테고리(`GET /expo/{id}/program-categories`) 식별자. 고르지 않았거나 카테고리가 지워졌으면 `null`. 출석 판단에는 쓰지 않는다. |
+| 프로그램 출석 규칙             | `entryTimeCheck`(입실 시간대 검사), `recordsLeave`(퇴장 기록), `personType`(`PARTICIPANT`/`TRAINEE`, 출석 식별자). 카테고리 프리셋을 프로그램에 복사한 값이라 카테고리를 지워도 바뀌지 않는다. 카테고리 없는 프로그램은 V46 이전 동작(일반 `true`/`true`/`PARTICIPANT`, 연수 `false`/`true`/`TRAINEE`)이다. 필드가 없는 예전 메시지도 이 기본값으로 읽는다. `/internal/expo/{id}/standard-programs/{programId}`, `/training-programs/batch` 응답과 같은 값이다. |
 | 프로그램 `pendingRevision`     | 진행 중 변경이 이 프로그램을 수정·삭제하면 그 다음 revision, 아니면 `null`. 관리자 목록 API의 `pendingRevision`과 같다. 409 판단에는 `expo.programChangePending`을 쓴다. |
 
 배열은 프로그램은 id 순, 회차는 시작 일시·id 순이다. 메시지 하나가 그 박람회의 전부이므로 배열에 없는 프로그램·회차는 지워진 것이다. 신청 인원 집계(`applicationPerson`)는 싣지 않는다.
