@@ -46,6 +46,10 @@ class GetStandardProgramServiceImpl(
             policy = policies.policy(program.policyJson),
             revision = program.revision,
             featureEnabled = features.enabled(expoId, "STANDARD_PROGRAM"),
+            categoryId = program.categoryId,
+            entryTimeCheck = program.entryTimeCheck,
+            recordsLeave = program.recordsLeave,
+            personType = program.personType,
         )
     }
 

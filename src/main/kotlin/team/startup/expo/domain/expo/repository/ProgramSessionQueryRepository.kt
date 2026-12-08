@@ -1,6 +1,7 @@
 package team.startup.expo.domain.expo.repository
 
 import org.springframework.stereotype.Repository
+import team.startup.expo.domain.expo.entity.ProgramPersonType
 import team.startup.expo.domain.expo.presentation.dto.request.ProgramPolicyRequest
 import team.startup.expo.domain.expo.presentation.dto.request.ProgramSessionPageRequest
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramDefinition
@@ -54,6 +55,10 @@ class ProgramSessionQueryRepository(
                     policy = policy?.let { mapper.readValue(it, ProgramPolicyRequest::class.java) },
                     revision = node.get("revision").asLong(),
                     place = node.get("place")?.takeUnless { it.isNull }?.asString(),
+                    categoryId = node.get("category_id")?.takeUnless { it.isNull }?.asLong(),
+                    entryTimeCheck = node.get("entry_time_check").asBoolean(),
+                    recordsLeave = node.get("records_leave").asBoolean(),
+                    personType = ProgramPersonType.valueOf(node.get("person_type").asString()),
                 )
             }
 }

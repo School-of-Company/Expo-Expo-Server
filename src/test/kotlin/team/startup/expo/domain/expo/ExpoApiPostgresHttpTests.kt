@@ -1965,6 +1965,7 @@ class ExpoApiPostgresHttpTests {
             copy.get("place").isNull shouldBe true
             UUID.fromString(copy.get("groupId").asString()).toString() shouldBe copy.get("groupId").asString()
             copy.get("featureEnabled")?.let { if (!it.isNull) it.asBoolean() shouldBe true }
+            copy.get("categoryId")?.isNull?.shouldBe(true)
             listOf(
                 "expoId",
                 "programType",
@@ -1974,6 +1975,10 @@ class ExpoApiPostgresHttpTests {
                 "pendingRevision",
                 "place",
                 "featureEnabled",
+                "categoryId",
+                "entryTimeCheck",
+                "recordsLeave",
+                "personType",
             ).forEach { copy.remove(it) }
             if (titleOnly) listOf("startedAt", "endedAt").forEach { copy.remove(it) }
             return copy

@@ -2,6 +2,7 @@ package team.startup.expo.domain.expo.messaging
 
 import team.startup.expo.domain.expo.entity.Expo
 import team.startup.expo.domain.expo.entity.PreregisterSession
+import team.startup.expo.domain.expo.entity.ProgramPersonType
 import team.startup.expo.domain.expo.presentation.dto.response.ExpoFeatureStateResponse
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramChangePayload
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramType
@@ -90,6 +91,10 @@ data class ExpoEventSnapshot(
                         place = it.place,
                         revision = it.revision,
                         pendingRevision = pendingStandards[it.id],
+                        categoryId = it.categoryId,
+                        entryTimeCheck = it.entryTimeCheck,
+                        recordsLeave = it.recordsLeave,
+                        personType = it.personType,
                     )
                 },
                 trainings.sortedBy { it.id }.map {
@@ -104,6 +109,10 @@ data class ExpoEventSnapshot(
                         place = it.place,
                         revision = it.revision,
                         pendingRevision = pendingTrainings[it.id],
+                        categoryId = it.categoryId,
+                        entryTimeCheck = it.entryTimeCheck,
+                        recordsLeave = it.recordsLeave,
+                        personType = it.personType,
                     )
                 },
                 sessions.sortedWith(compareBy<PreregisterSession>({ it.startedAt }, { it.id })).map {
@@ -160,6 +169,10 @@ data class StandardProgramState(
     val place: String?,
     val revision: Long,
     val pendingRevision: Long?,
+    val categoryId: Long?,
+    val entryTimeCheck: Boolean,
+    val recordsLeave: Boolean,
+    val personType: ProgramPersonType,
 )
 
 data class TrainingProgramState(
@@ -173,6 +186,10 @@ data class TrainingProgramState(
     val place: String?,
     val revision: Long,
     val pendingRevision: Long?,
+    val categoryId: Long?,
+    val entryTimeCheck: Boolean,
+    val recordsLeave: Boolean,
+    val personType: ProgramPersonType,
 )
 
 data class PreregisterSessionState(
