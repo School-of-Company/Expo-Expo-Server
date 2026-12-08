@@ -10,6 +10,7 @@ import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import org.springframework.http.HttpStatus
 import org.springframework.transaction.support.TransactionTemplate
+import team.startup.expo.domain.expo.entity.Expo
 import team.startup.expo.domain.expo.entity.ProgramCategory
 import team.startup.expo.domain.expo.entity.ProgramPersonType
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramDefinition
@@ -23,6 +24,7 @@ import team.startup.expo.domain.expo.service.ExpoEventSupport
 import team.startup.expo.domain.expo.service.ProgramCategorySupport
 import team.startup.expo.domain.expo.service.ProgramPolicyClient
 import team.startup.expo.domain.expo.service.ProgramPolicySupport
+import team.startup.expo.domain.expo.service.impl.DeleteProgramCategoryServiceImpl
 import team.startup.expo.domain.standard.repository.StandardProgramRepository
 import team.startup.expo.domain.training.entity.Category
 import team.startup.expo.domain.training.repository.TrainingProgramRepository
@@ -154,6 +156,34 @@ class ProgramCategoryTests {
         saved.value.map { it.expoId to it.name } shouldBe ProgramCategory.defaults(EXPO).map { it.expoId to it.name }
     }
 
+    @Test
+    fun `카테고리 삭제는 박람회 변경 이벤트를 남기고 진행 중인 프로그램 변경이 있으면 409다`() {
+        val service = DeleteProgramCategoryServiceImpl(expos, policies, repository, events)
+        `when`(expos.findLockedById(EXPO)).thenReturn(expo())
+        `when`(repository.findByIdAndExpoId(10, EXPO)).thenReturn(workshop)
+
+        service.execute(EXPO, 10)
+
+        verify(repository).delete(workshop)
+        verify(events).changed(EXPO)
+
+        `when`(changes.existsById(EXPO)).thenReturn(true)
+        val pending = mock(ProgramCategoryRepository::class.java)
+        val blocked = DeleteProgramCategoryServiceImpl(expos, policies, pending, events)
+        assertThrows(ExpectedException::class.java) { blocked.execute(EXPO, 10) }.status shouldBe HttpStatus.CONFLICT
+        verifyNoInteractions(pending)
+    }
+
+    @Test
+    fun `다른 박람회 카테고리는 지우지 않고 404다`() {
+        val service = DeleteProgramCategoryServiceImpl(expos, policies, repository, events)
+        `when`(expos.findLockedById(EXPO)).thenReturn(expo())
+        `when`(repository.findByIdAndExpoId(20, EXPO)).thenReturn(null)
+
+        assertThrows(ExpectedException::class.java) { service.execute(EXPO, 20) }.status shouldBe HttpStatus.NOT_FOUND
+        verifyNoInteractions(events)
+    }
+
     private fun allowWrites() {
         `when`(expos.existsByIdAndDeletingAtIsNotNull(EXPO)).thenReturn(false)
         `when`(changes.existsById(EXPO)).thenReturn(false)
@@ -161,6 +191,8 @@ class ProgramCategoryTests {
 
     private fun rules(definition: ProgramDefinition) =
         listOf(definition.categoryId, definition.entryTimeCheck, definition.recordsLeave, definition.personType)
+
+    private fun expo() = Expo(EXPO, "제목", "설명", "2030-01-01", "2030-01-02", "광주", null, "1", "1", 0, 0)
 
     private companion object {
         const val EXPO = "expo-1"
