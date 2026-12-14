@@ -40,7 +40,14 @@
     "participantPhoneVerificationRequired": true,
     "participantPhoneVerificationRevision": 0,
     "deleting": false,
-    "programChangePending": false
+    "programChangePending": false,
+    "featureRevision": 3,
+    "features": [
+      { "key": "PRE_REGISTRATION", "configuredEnabled": true, "effectiveEnabled": true },
+      { "key": "QR_ADMISSION", "configuredEnabled": false, "effectiveEnabled": false },
+      { "key": "PAPER_QR", "configuredEnabled": true, "effectiveEnabled": false },
+      { "key": "SURVEY", "configuredEnabled": true, "effectiveEnabled": true }
+    ]
   },
   "standardPrograms": [
     {
@@ -52,7 +59,11 @@
       "policy": null,
       "place": "1관",
       "revision": 1,
-      "pendingRevision": null
+      "pendingRevision": null,
+      "categoryId": 3,
+      "entryTimeCheck": true,
+      "recordsLeave": true,
+      "personType": "PARTICIPANT"
     }
   ],
   "trainingPrograms": [
@@ -66,7 +77,11 @@
       "policy": null,
       "place": null,
       "revision": 1,
-      "pendingRevision": null
+      "pendingRevision": null,
+      "categoryId": null,
+      "entryTimeCheck": false,
+      "recordsLeave": true,
+      "personType": "TRAINEE"
     }
   ],
   "preregisterSessions": [
@@ -101,6 +116,10 @@
 | 회차 일시                      | UTC ISO 8601 (`/internal/expo/{id}/preregister-sessions`와 같다).                                                                       |
 | `revision`                     | 프로그램·회차 정의 버전. `/internal/**` 응답의 revision과 같다.                                                                         |
 | `expo.programChangePending`    | 진행 중인 프로그램 변경(`tb_program_change` 행)이 있다. 이 동안 Expo는 프로그램 조회(`GET .../standard-programs/{id}`, `POST .../training-programs/batch`)를 409로 답한다(`ProgramPolicySupport.ensureAvailable`). 박람회 단위라 바뀌는 프로그램이 없는 변경(박람회 수정, 새 프로그램 추가)도 `true`다. 필드가 없는 예전 메시지는 `false`로 읽는다. |
+| `expo.features`                | 모든 기능 키를 카탈로그 순서로 담은 배열 `{key, configuredEnabled, effectiveEnabled}`(위 예시는 일부만 보인다). `/internal/expo/{id}`의 `features`와 같은 모양이며 정책 판단은 `effectiveEnabled`만 쓴다. 같은 트랜잭션의 커밋 직전 값이다. 키 목록과 의미는 [기능 설정](expo-feature-settings.md). 필드가 없는 예전 메시지는 "알 수 없음"으로 읽고 OFF·ON 어느 쪽으로도 채우지 않는다. 신규 쓰기 허용 판단에는 이 projection이 아니라 `GET /internal/expo/{id}`를 쓴다. |
+| `expo.featureRevision`         | 기능 설정 revision. 기능 선택값이 실제로 바뀔 때만 1 늘어난다. 필드가 없는 예전 메시지는 `0`으로 읽는다. |
+| 프로그램 `categoryId`          | 박람회별 프로그램 카테고리(`GET /expo/{id}/program-categories`) 식별자. 고르지 않았거나 카테고리가 지워졌으면 `null`. 출석 판단에는 쓰지 않는다. |
+| 프로그램 출석 규칙             | `entryTimeCheck`(입실 시간대 검사), `recordsLeave`(퇴장 기록), `personType`(`PARTICIPANT`/`TRAINEE`, 출석 식별자). 카테고리 프리셋을 프로그램에 복사한 값이라 카테고리를 지워도 바뀌지 않는다. 카테고리 없는 프로그램은 V46 이전 동작(일반 `true`/`true`/`PARTICIPANT`, 연수 `false`/`true`/`TRAINEE`)이다. 필드가 없는 예전 메시지도 이 기본값으로 읽는다. `/internal/expo/{id}/standard-programs/{programId}`, `/training-programs/batch` 응답과 같은 값이다. |
 | 프로그램 `pendingRevision`     | 진행 중 변경이 이 프로그램을 수정·삭제하면 그 다음 revision, 아니면 `null`. 관리자 목록 API의 `pendingRevision`과 같다. 409 판단에는 `expo.programChangePending`을 쓴다. |
 
 배열은 프로그램은 id 순, 회차는 시작 일시·id 순이다. 메시지 하나가 그 박람회의 전부이므로 배열에 없는 프로그램·회차는 지워진 것이다. 신청 인원 집계(`applicationPerson`)는 싣지 않는다.
@@ -125,8 +144,11 @@
 ## 발행 시점과 보장
 
 1. 쓰기 경로는 같은 트랜잭션에서 `ExpoEventSupport.changed(expoId)`를 부른다. 커밋 직전에 박람회 행 락을 잡고 그 시점 상태로 스냅샷을 만들어 `tb_expo_event_outbox`에 한 행을 쓴다. 한 트랜잭션에서 여러 번 불러도 박람회마다 한 행이다. 롤백되면 행도 없다.
-2. 릴레이(`PublishExpoEventsServiceImpl`)가 대기 행을 sequence 순으로 선점해 발행하고, broker ACK를 받으면 `PUBLISHED`로 표시한다. 한 박람회의 앞선 행이 남아 있으면 뒤 행은 기다린다.
-3. 실패하면 1초부터 두 배씩 최대 5분 간격으로 다시 시도한다. 복구 작업(`RecoverExpoEventsServiceImpl`, 1분 주기)은 멈춘 선점을 풀고, 발행 7일 지난 행을 지우며, 10분 넘게 남은 대기 행이 있으면 ERROR 로그(`Expo events pending over 10 minutes`)를 남긴다.
+2. `afterCommit`에서 방금 쓴 행 ID를 `PublishCommittedExpoEventServiceImpl`의 전용 비동기 작업에 넘긴다. JPA의 별도 트랜잭션에서 릴레이와 같은 `FOR UPDATE SKIP LOCKED`·30초 lease로 선점하고 broker ACK 뒤 기존 완료 처리로 `PUBLISHED`로 표시한다. 앞선 미발행 행(재시도 대기·선점 중 포함)이 있으면 건너뛴다. 요청 스레드는 DB 선점이나 Kafka ACK를 기다리지 않는다.
+3. 릴레이(`PublishExpoEventsServiceImpl`, 기본 1초 주기)는 그대로 안전망으로 남는다. 즉시 발행은 스레드 1개·대기 큐 100개이며 큐가 차거나 앱이 종료되면 릴레이가 처리한다. 재발행 API가 직접 `enqueue`한 행도 기존대로 릴레이가 처리한다.
+4. 발행 실패는 기존 재시도 처리로 1초부터 두 배씩 최대 5분 간격으로 미룬다. 복구 작업(`RecoverExpoEventsServiceImpl`, 1분 주기)은 멈춘 선점을 풀고, 발행 7일 지난 행을 지우며, 10분 넘게 남은 대기 행이 있으면 ERROR 로그(`Expo events pending over 10 minutes`)를 남긴다.
+
+즉시 발행 지표는 Micrometer `expo.events.immediate` 카운터이며 `result=success|failure` 태그를 쓴다. Prometheus에서는 `expo_events_immediate_total{result="success"}` / `{result="failure"}`로 노출된다. 성공은 ACK와 완료 기록 이후, 실패는 선점·송신·완료 기록 예외 또는 큐 거절 시 증가한다. 선행 행·다른 발행자의 선점으로 건너뛴 경우는 둘 다 증가하지 않는다.
 
 전달은 at-least-once다. ACK 유실·재시작 뒤에는 같은 `eventId`/`version` 메시지가 다시 나갈 수 있다. 메시지 본문은 행에 저장된 값으로만 만들므로 재전송해도 내용이 같다.
 
@@ -137,6 +159,7 @@
 - 일반·연수 프로그램 단건·목록 생성
 - 사전등록 회차 생성(`CreatePreregisterSessionServiceImpl`)과 수정·삭제 적용(`ApplyPreregisterSessionChangeServiceImpl`)
 - 참가자 전화번호 인증 설정 변경(값이 실제로 바뀔 때)
+- 기능 설정 일괄 변경(`UpdateExpoFeatureSettingsServiceImpl`, 기능 선택값이나 전화 인증 값이 실제로 바뀔 때만. 같은 값 재저장은 이벤트를 쌓지 않는다)
 - 박람회 삭제 시작(`deleting: true`)과 삭제 완료(tombstone)
 - 진행 중인 프로그램 변경의 생성과 해제(`programChangePending`): 생성은 `ProgramPolicySupport.stage`, 해제는 `ApplyProgramChangeServiceImpl`의 적용 완료, Application 거절(409)·적용 실패로 인한 해제, 삭제 프로그램의 원격 정리 완료. 그래서 프로그램 수정 한 번은 예약과 적용 두 건을 쌓는다.
 
@@ -182,5 +205,6 @@ GROUP BY state;
 
 - `ExpoChangedEventTests`: 스냅샷 필드·정렬·일시 형식, 진행 중 변경(`programChangePending`, `pendingRevision`), 메시지 봉투와 tombstone
 - `PublishExpoEventsServiceImplTests`: 발행 순서·키, 실패 시 재시도와 주기 중단, batch-size, bootstrap 필수
+- `CommittedExpoEventPostgresTests`(Testcontainers PostgreSQL + Kafka MockProducer): 커밋 후 비동기 발행·롤백, ACK 대기 중 요청 반환, 실패 후 릴레이 재시도, 동일 행 중복 선점 방지, 선행 미발행 행·행 잠금·lease 확인
 - `ExpoEventPostgresKafkaTests`(Testcontainers PostgreSQL + embedded Kafka): 생성·프로그램 수정(변경 예약과 적용)·적용 실패로 인한 변경 해제·회차 생성·전화번호 인증 경로의 아웃박스 기록, 롤백 시 미기록, tombstone, 박람회별 순서, 복구, republish 인증
 - `ExpoEventDisabledPostgresTests`: 꺼져 있을 때 행·릴레이·재발행 없음

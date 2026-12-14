@@ -34,7 +34,7 @@ import team.startup.expo.domain.expo.repository.PreregisterSessionChangeReposito
 import team.startup.expo.domain.expo.repository.PreregisterSessionRepository
 import team.startup.expo.domain.expo.repository.ProgramChangeRepository
 import team.startup.expo.domain.expo.service.ExpoDeletionClient
-import team.startup.expo.domain.expo.service.impl.GetExpoValidationServiceImpl
+import team.startup.expo.domain.expo.service.FormLookupClient
 import team.startup.expo.domain.image.entity.ExpoImage
 import team.startup.expo.domain.image.repository.ExpoImageRepository
 import team.startup.expo.domain.image.service.ImageCleanupService
@@ -44,7 +44,13 @@ import team.startup.expo.domain.standard.repository.StandardProgramRepository
 import team.startup.expo.domain.training.entity.Category
 import team.startup.expo.domain.training.entity.TrainingProgram
 import team.startup.expo.domain.training.repository.TrainingProgramRepository
+import team.startup.expo.global.client.ApplicationClient
+import team.startup.expo.global.client.AttentionClient
+import team.startup.expo.global.client.FormClient
+import team.startup.expo.global.client.PublicFormClient
+import team.startup.expo.global.client.StandardUserClient
 import team.startup.expo.support.TestJwt
+import team.startup.expo.support.feignClient
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.ObjectNode
 import java.awt.image.BufferedImage
@@ -82,6 +88,9 @@ import javax.imageio.ImageIO
 @EntityScan("team.startup.expo.domain")
 @Testcontainers
 class ExpoApiPostgresHttpTests {
+    @Autowired
+    private lateinit var members: team.startup.expo.domain.expo.repository.ExpoMemberRepository
+
     @LocalServerPort
     private var port: Int = 0
 
@@ -101,7 +110,7 @@ class ExpoApiPostgresHttpTests {
     private lateinit var localImageStorage: LocalImageStorage
 
     @Autowired
-    private lateinit var validationService: GetExpoValidationServiceImpl
+    private lateinit var validationService: FormLookupClient
 
     @Autowired
     private lateinit var deletionClient: ExpoDeletionClient
@@ -211,13 +220,15 @@ class ExpoApiPostgresHttpTests {
             program.expo?.id shouldBe expoId
         }
         // 생성자(JWT 주체 1)에게만 신청 취소·수동 확정 권한을 기본 부여한다.
-        cancelAccessRepository.findAll().map { it.expoId to it.adminId } shouldBe listOf(expoId to 1L)
-        promoteAccessRepository.findAll().map { it.expoId to it.adminId } shouldBe listOf(expoId to 1L)
+        members.findByExpoIdAndAdminId(expoId, 1L)?.role shouldBe team.startup.expo.domain.expo.entity.ExpoMemberRole.OWNER
+        cancelAccessRepository.count() shouldBe 0L
+        promoteAccessRepository.count() shouldBe 0L
     }
 
     @Test
     fun `이미지 업로드 URL은 공개 조회와 Expo 연결 후에도 유지된다`() {
-        val uploaded = uploadImage(pngBytes())
+        val bytes = pngBytes()
+        val uploaded = uploadImage(bytes)
         uploaded.statusCode() shouldBe 201
         val url = objectMapper.readTree(uploaded.body()).get("imageURL").asString()
         val id = url.substringAfterLast('/')
@@ -228,7 +239,38 @@ class ExpoApiPostgresHttpTests {
             )
         imageResponse.statusCode() shouldBe 200
         imageResponse.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElseThrow() shouldBe "image/png"
+        imageResponse.headers().firstValue(HttpHeaders.ETAG).orElseThrow() shouldBe "\"$id\""
+        val cacheControl = "max-age=31536000, public, immutable"
+        imageResponse.headers().firstValue(HttpHeaders.CACHE_CONTROL).orElseThrow() shouldBe cacheControl
+        imageResponse.body().toList() shouldBe bytes.toList()
         ImageIO.read(imageResponse.body().inputStream()).width shouldBe 750
+
+        for (validator in listOf("\"$id\"", "W/\"$id\"", "\"other\", \"$id\"", "*")) {
+            val notModified =
+                httpClient.send(
+                    HttpRequest
+                        .newBuilder(URI.create("http://localhost:$port/image/$id"))
+                        .header(HttpHeaders.IF_NONE_MATCH, validator)
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofByteArray(),
+                )
+            notModified.statusCode() shouldBe 304
+            notModified.headers().firstValue(HttpHeaders.ETAG).orElseThrow() shouldBe "\"$id\""
+            notModified.headers().firstValue(HttpHeaders.CACHE_CONTROL).orElseThrow() shouldBe cacheControl
+            notModified.body().size shouldBe 0
+        }
+        val modified =
+            httpClient.send(
+                HttpRequest
+                    .newBuilder(URI.create("http://localhost:$port/image/$id"))
+                    .header(HttpHeaders.IF_NONE_MATCH, "\"other\"")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofByteArray(),
+            )
+        modified.statusCode() shouldBe 200
+        modified.body().toList() shouldBe bytes.toList()
 
         val created = postExpo(VALID_REQUEST_JSON.replace("https://example.com/cover.png", url), "ROLE_ADMIN")
         created.statusCode() shouldBe 201
@@ -438,6 +480,59 @@ class ExpoApiPostgresHttpTests {
     }
 
     @Test
+    fun `박람회 생성과 수정은 요청의 모든 프로그램을 요청 기간과 비교하고 기간을 줄여 밖으로 밀리는 수정은 400이다`() {
+        assertError(
+            postExpo(VALID_REQUEST_JSON.replace("2026-09-24 09:00", "2026-09-23 23:59"), "ROLE_ADMIN"),
+            400,
+            "프로그램 일정은 박람회 기간(2026-09-24 ~ 2026-09-25) 안이어야 합니다. (일반 프로그램)",
+        )
+        expoRepository.count() shouldBe 0L
+
+        val expoId = createExpo()
+        val expo = expoRepository.findById(expoId).orElseThrow()
+        val standardId = standardProgramRepository.findByExpo(expo).single().id!!
+        val trainingId = trainingProgramRepository.findByExpo(expo).single().id!!
+        val unchanged =
+            """
+            {
+              "title": "2026 박람회",
+              "description": "설명",
+              "startedDay": "2026-09-25",
+              "finishedDay": "2026-09-25",
+              "location": "서울",
+              "coverImage": "https://example.com/cover.png",
+              "x": "127.123",
+              "y": "37.456",
+              "updateStandardProRequestDto": [${STANDARD_PROGRAM_JSON.replaceFirst("{", "{\"id\": $standardId,")}],
+              "updateTrainingProRequestDto": [${TRAINING_PROGRAM_JSON.replaceFirst("{", "{\"id\": $trainingId,")}]
+            }
+            """.trimIndent()
+        assertError(
+            request("/expo/$expoId", "PATCH", unchanged),
+            400,
+            "프로그램 일정은 박람회 기간(2026-09-25 ~ 2026-09-25) 안이어야 합니다. (일반 프로그램, 연수 프로그램)",
+        )
+        expoRepository.findById(expoId).orElseThrow().finishedDay shouldBe "2026-09-25"
+        expoRepository.findById(expoId).orElseThrow().startedDay shouldBe "2026-09-24"
+
+        val boundary =
+            updateRequest(standardId, trainingId)
+                .replace("\"finishedDay\": \"2026-09-26\"", "\"finishedDay\": \"2026-09-25\"")
+                .replace("2026-09-24 09:30", "2026-09-24 00:00")
+                .replace("2026-09-25 11:00", "2026-09-25 23:59")
+        request("/expo/$expoId", "PATCH", boundary).statusCode() shouldBe 204
+        assertError(
+            request(
+                "/expo/$expoId",
+                "PATCH",
+                updateRequest(standardId, trainingId).replace("2026-09-25 11:00\", \"category", "2026-09-27 11:00\", \"category"),
+            ),
+            400,
+            "프로그램 일정은 박람회 기간(2026-09-24 ~ 2026-09-26) 안이어야 합니다. (신규 연수)",
+        )
+    }
+
+    @Test
     fun `삭제는 세 소유 서비스를 순서대로 정리한 뒤 로컬 프로그램까지 삭제하고 빈 204를 반환한다`() {
         val expoId = createExpo()
         val expo = expoRepository.findById(expoId).orElseThrow()
@@ -555,6 +650,11 @@ class ExpoApiPostgresHttpTests {
             val closedPort = closed.localPort
             closed.close()
             ReflectionTestUtils.setField(attendances, "serviceUrl", "http://127.0.0.1:$closedPort")
+            ReflectionTestUtils.setField(
+                attendances,
+                "attention",
+                feignClient<AttentionClient>("http://127.0.0.1:$closedPort", "test-attention-token"),
+            )
             request("/expo/$expoId", "DELETE").statusCode() shouldBe 503
             (expoRepository.findById(expoId).orElseThrow().deletingAt != null) shouldBe true
             standardProgramRepository.count() shouldBe 1L
@@ -649,6 +749,15 @@ class ExpoApiPostgresHttpTests {
         }
         server.start()
         val url = "http://127.0.0.1:${server.address.port}"
+        val attention = ReflectionTestUtils.getField(attendances, "attention")
+        ReflectionTestUtils.setField(
+            deletionClient,
+            "applications",
+            feignClient<ApplicationClient>("$url/application", "test-application-token"),
+        )
+        ReflectionTestUtils.setField(deletionClient, "forms", feignClient<FormClient>("$url/form", "test-form-token"))
+        ReflectionTestUtils.setField(deletionClient, "users", feignClient<StandardUserClient>("$url/user", "test-user-token"))
+        ReflectionTestUtils.setField(attendances, "attention", feignClient<AttentionClient>("$url/attendance", "test-attention-token"))
         ReflectionTestUtils.setField(deletionClient, "applicationUrl", "$url/application")
         ReflectionTestUtils.setField(deletionClient, "formUrl", "$url/form")
         ReflectionTestUtils.setField(deletionClient, "userUrl", "$url/user")
@@ -659,6 +768,7 @@ class ExpoApiPostgresHttpTests {
         ReflectionTestUtils.setField(attendances, "internalToken", "test-attention-token")
         return AutoCloseable {
             server.stop(0)
+            ReflectionTestUtils.setField(attendances, "attention", attention)
             ReflectionTestUtils.setField(attendances, "serviceUrl", "http://127.0.0.1:${applicationServer.address.port}")
             ReflectionTestUtils.setField(attendances, "internalToken", "test-program-token")
             listOf("applicationUrl", "formUrl", "userUrl", "applicationToken", "formToken", "userToken").forEach {
@@ -676,6 +786,7 @@ class ExpoApiPostgresHttpTests {
         val maxActiveRequests = AtomicInteger()
         server.executor = serverExecutor
         server.createContext("/") { exchange ->
+            exchange.requestHeaders.getFirst("Content-Type") shouldBe null
             val active = activeRequests.incrementAndGet()
             maxActiveRequests.updateAndGet { maxOf(it, active) }
             Thread.sleep(100)
@@ -691,12 +802,21 @@ class ExpoApiPostgresHttpTests {
         }
         server.start()
         try {
+            ReflectionTestUtils.setField(
+                validationService,
+                "forms",
+                feignClient<PublicFormClient>("http://127.0.0.1:${server.address.port}"),
+            )
             ReflectionTestUtils.setField(validationService, "formServiceUrl", "http://127.0.0.1:${server.address.port}")
+            val statistics = entityManagerFactory.unwrap(SessionFactory::class.java).statistics
+            statistics.clear()
             val response = request("/expo/valid", "GET")
             response.statusCode() shouldBe 200
+            statistics.prepareStatementCount shouldBe 1L
+            statistics.entityLoadCount shouldBe 0L
             objectMapper.readTree(response.body()) shouldBe
                 objectMapper.readTree(
-                    """{"expoValid":[{"expoId":"$expoId","preStandardFormCreatedStatus":true,"siteStandardFormCreatedStatus":false,"traineeFormCreatedStatus":true,"standardSurveyCreatedStatus":true,"traineeSurveyCreatedStatus":false}]}""",
+                    """{"expoValid":[{"expoId":"$expoId","preStandardFormCreatedStatus":true,"siteStandardFormCreatedStatus":false,"traineeFormCreatedStatus":true,"standardSurveyCreatedStatus":true,"traineeSurveyCreatedStatus":false,"myRole":null}]}""",
                 )
             (maxActiveRequests.get() > 1) shouldBe true
         } finally {
@@ -717,6 +837,7 @@ class ExpoApiPostgresHttpTests {
         server.start()
         val url = "http://127.0.0.1:${server.address.port}"
         try {
+            ReflectionTestUtils.setField(validationService, "forms", feignClient<PublicFormClient>(url))
             ReflectionTestUtils.setField(validationService, "formServiceUrl", url)
             assertError(request("/expo/valid", "GET"), 502, "Form 서비스 응답을 확인할 수 없습니다.")
             server.stop(0)
@@ -856,7 +977,7 @@ class ExpoApiPostgresHttpTests {
             tree.get("title").asString() shouldBe "2026 박람회"
             tree.get("location").asString() shouldBe "서울"
             tree.propertyNames().asSequence().toSet() shouldBe
-                setOf("title", "description", "location", "startedDay", "finishedDay", "participantPhoneVerificationRequired")
+                setOf("title", "description", "location", "startedDay", "finishedDay", "participantPhoneVerificationRequired", "features")
             tree.get("participantPhoneVerificationRequired").asBoolean() shouldBe true
         }
         request("/expo/$expoId/public", "GET", authority = "ROLE_USER").statusCode() shouldBe 200
@@ -892,7 +1013,9 @@ class ExpoApiPostgresHttpTests {
         val period = objectMapper.readTree(response.body())
 
         response.statusCode() shouldBe 200
-        period.size() shouldBe 6
+        period.size() shouldBe 8
+        period.get("featureRevision").asLong() shouldBe 0L
+        period.get("features").size() shouldBe 13
         period.get("participantPhoneVerificationRequired").asBoolean() shouldBe true
         period.get("participantPhoneVerificationRevision").asLong() shouldBe 0L
         period.get("title").asString() shouldBe "2026 박람회"
@@ -1271,11 +1394,12 @@ class ExpoApiPostgresHttpTests {
 
         val statistics = entityManagerFactory.unwrap(SessionFactory::class.java).statistics
         statistics.clear()
+        // 기존 3개 + 기능 설정 1개(tb_expo_feature, featureEnabled). 회차 수와 무관하다.
         val standardResponse = request("/standard/program/$expoId", "GET")
-        statistics.prepareStatementCount shouldBe 3L
+        statistics.prepareStatementCount shouldBe 4L
         statistics.clear()
         val trainingResponse = request("/training/program/$expoId", "GET")
-        statistics.prepareStatementCount shouldBe 3L
+        statistics.prepareStatementCount shouldBe 4L
 
         standardResponse.statusCode() shouldBe 200
         trainingResponse.statusCode() shouldBe 200
@@ -1840,7 +1964,22 @@ class ExpoApiPostgresHttpTests {
             copy.get("pendingRevision").isNull shouldBe true
             copy.get("place").isNull shouldBe true
             UUID.fromString(copy.get("groupId").asString()).toString() shouldBe copy.get("groupId").asString()
-            listOf("expoId", "programType", "groupId", "policy", "revision", "pendingRevision", "place").forEach { copy.remove(it) }
+            copy.get("featureEnabled")?.let { if (!it.isNull) it.asBoolean() shouldBe true }
+            copy.get("categoryId")?.isNull?.shouldBe(true)
+            listOf(
+                "expoId",
+                "programType",
+                "groupId",
+                "policy",
+                "revision",
+                "pendingRevision",
+                "place",
+                "featureEnabled",
+                "categoryId",
+                "entryTimeCheck",
+                "recordsLeave",
+                "personType",
+            ).forEach { copy.remove(it) }
             if (titleOnly) listOf("startedAt", "endedAt").forEach { copy.remove(it) }
             return copy
         }

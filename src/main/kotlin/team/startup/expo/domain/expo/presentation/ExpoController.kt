@@ -19,22 +19,30 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import team.startup.expo.domain.expo.presentation.dto.request.CreateExpoRequest
 import team.startup.expo.domain.expo.presentation.dto.request.ExpoPageRequest
+import team.startup.expo.domain.expo.presentation.dto.request.UpdateExpoFeatureSettingsRequest
 import team.startup.expo.domain.expo.presentation.dto.request.UpdateExpoRequest
 import team.startup.expo.domain.expo.presentation.dto.request.UpdateParticipantPhoneVerificationRequest
 import team.startup.expo.domain.expo.presentation.dto.response.CreateExpoResponse
 import team.startup.expo.domain.expo.presentation.dto.response.ExpoDetailResponse
+import team.startup.expo.domain.expo.presentation.dto.response.ExpoFeatureSettingsResponse
 import team.startup.expo.domain.expo.presentation.dto.response.ExpoValidationResponse
 import team.startup.expo.domain.expo.presentation.dto.response.ParticipantPhoneVerificationResponse
 import team.startup.expo.domain.expo.presentation.dto.response.PublicExpoResponse
 import team.startup.expo.domain.expo.service.CreateExpoService
 import team.startup.expo.domain.expo.service.DeleteExpoService
 import team.startup.expo.domain.expo.service.GetExpoDetailService
+import team.startup.expo.domain.expo.service.GetExpoFeatureSettingsService
 import team.startup.expo.domain.expo.service.GetExpoListService
 import team.startup.expo.domain.expo.service.GetExpoValidationService
 import team.startup.expo.domain.expo.service.GetPublicExpoService
+import team.startup.expo.domain.expo.service.UpdateExpoFeatureSettingsService
 import team.startup.expo.domain.expo.service.UpdateExpoService
 import team.startup.expo.domain.expo.service.UpdateParticipantPhoneVerificationService
-import team.startup.expo.global.swagger.ApiError
+import team.startup.expo.global.swagger.ApiConflictError
+import team.startup.expo.global.swagger.ApiInputError
+import team.startup.expo.global.swagger.ApiIntegrationErrors
+import team.startup.expo.global.swagger.ApiMutationErrors
+import team.startup.expo.global.swagger.ApiNotFoundError
 
 @RestController
 @RequestMapping("/expo")
@@ -47,13 +55,37 @@ class ExpoController(
     private val deleteExpoService: DeleteExpoService,
     private val getExpoValidationService: GetExpoValidationService,
     private val updateParticipantPhoneVerificationService: UpdateParticipantPhoneVerificationService,
+    private val getExpoFeatureSettingsService: GetExpoFeatureSettingsService,
+    private val updateExpoFeatureSettingsService: UpdateExpoFeatureSettingsService,
 ) {
+    @GetMapping("/{expo_id}/features")
+    @Operation(summary = "박람회 기능 설정 조회", description = "기능 목록, 선택값·실효 값·준비 상태, revision과 전화번호 인증 설정을 반환합니다.")
+    @ApiResponse(responseCode = "200", description = "처리 성공")
+    @ApiNotFoundError
+    fun getExpoFeatureSettings(
+        @PathVariable("expo_id") expoId: String,
+    ): ResponseEntity<ExpoFeatureSettingsResponse> = ResponseEntity.ok(getExpoFeatureSettingsService.execute(expoId))
+
+    @PatchMapping("/{expo_id}/features")
+    @Operation(
+        summary = "박람회 기능 설정 일괄 변경",
+        description = "바꿀 기능과 expectedRevision을 받아 한 번에 저장합니다. 자식 기능을 켜면 선행 기능도 켭니다. revision이 다르면 아무것도 저장하지 않고 409입니다.",
+    )
+    @ApiResponse(responseCode = "200", description = "처리 성공")
+    @ApiInputError
+    @ApiNotFoundError
+    @ApiConflictError
+    fun updateExpoFeatureSettings(
+        @PathVariable("expo_id") expoId: String,
+        @Valid @RequestBody request: UpdateExpoFeatureSettingsRequest,
+    ): ResponseEntity<ExpoFeatureSettingsResponse> = ResponseEntity.ok(updateExpoFeatureSettingsService.execute(expoId, request))
+
     @PatchMapping("/{expo_id}/participant-phone-verification")
     @Operation(summary = "참가자 전화번호 인증 설정 변경", description = "실제 값이 바뀔 때만 revision을 증가시킵니다.")
     @ApiResponse(responseCode = "200", description = "처리 성공")
-    @ApiError(status = 400, description = "입력 값·요청 형식·기간·식별자가 올바르지 않습니다.")
-    @ApiError(status = 404, description = "요청한 박람회·프로그램·회차·이미지 또는 연동 대상이 없습니다.")
-    @ApiError(status = 409, description = "삭제·변경 진행 상태, 버전, 신청 이력, 정원 또는 이미지 연결이 충돌합니다.")
+    @ApiInputError
+    @ApiNotFoundError
+    @ApiConflictError
     fun updateParticipantPhoneVerification(
         @PathVariable("expo_id") expoId: String,
         @Valid @RequestBody request: UpdateParticipantPhoneVerificationRequest,
@@ -63,11 +95,7 @@ class ExpoController(
     @PostMapping
     @Operation(summary = "박람회 생성")
     @ApiResponse(responseCode = "201", description = "처리 성공")
-    @ApiError(status = 400, description = "입력 값·요청 형식·기간·식별자가 올바르지 않습니다.")
-    @ApiError(status = 404, description = "요청한 박람회·프로그램·회차·이미지 또는 연동 대상이 없습니다.")
-    @ApiError(status = 409, description = "삭제·변경 진행 상태, 버전, 신청 이력, 정원 또는 이미지 연결이 충돌합니다.")
-    @ApiError(status = 502, description = "연동 서비스 응답 상태 또는 본문이 올바르지 않습니다.")
-    @ApiError(status = 503, description = "연동 설정이 없거나 서비스·이미지 저장소에 연결할 수 없습니다.")
+    @ApiMutationErrors
     fun createExpo(
         @Valid @RequestBody request: CreateExpoRequest,
     ): ResponseEntity<CreateExpoResponse> =
@@ -92,7 +120,7 @@ class ExpoController(
         ],
     )
     @GetMapping
-    @ApiError(status = 400, description = "입력 값·요청 형식·기간·식별자가 올바르지 않습니다.")
+    @ApiInputError
     fun getExpoList(
         @ParameterObject @Valid @ModelAttribute request: ExpoPageRequest,
     ): ResponseEntity<Any> = ResponseEntity.ok(getExpoListService.execute(request))
@@ -100,15 +128,15 @@ class ExpoController(
     @GetMapping("/{expo_id}")
     @Operation(summary = "박람회 상세 조회")
     @ApiResponse(responseCode = "200", description = "처리 성공")
-    @ApiError(status = 404, description = "요청한 박람회·프로그램·회차·이미지 또는 연동 대상이 없습니다.")
+    @ApiNotFoundError
     fun getExpoDetail(
         @PathVariable("expo_id") expoId: String,
     ): ResponseEntity<ExpoDetailResponse> = ResponseEntity.ok(getExpoDetailService.execute(expoId))
 
     @GetMapping("/{expo_id}/public")
-    @Operation(summary = "참가자용 박람회 공개 조회", description = "로그인 없이 조회하며 제목·설명·장소·시작일·종료일과 참가자 전화번호 인증 필요 여부만 반환합니다.")
+    @Operation(summary = "참가자용 박람회 공개 조회", description = "로그인 없이 조회하며 제목·설명·장소·시작일·종료일, 참가자 전화번호 인증 필요 여부와 참가자용 기능의 실효 값만 반환합니다.")
     @ApiResponse(responseCode = "200", description = "처리 성공")
-    @ApiError(status = 404, description = "요청한 박람회·프로그램·회차·이미지 또는 연동 대상이 없습니다.")
+    @ApiNotFoundError
     fun getPublicExpo(
         @PathVariable("expo_id") expoId: String,
     ): ResponseEntity<PublicExpoResponse> = ResponseEntity.ok(getPublicExpoService.execute(expoId))
@@ -116,8 +144,7 @@ class ExpoController(
     @GetMapping("/valid")
     @Operation(summary = "박람회 폼·설문 생성 여부 조회")
     @ApiResponse(responseCode = "200", description = "처리 성공")
-    @ApiError(status = 502, description = "연동 서비스 응답 상태 또는 본문이 올바르지 않습니다.")
-    @ApiError(status = 503, description = "연동 설정이 없거나 서비스·이미지 저장소에 연결할 수 없습니다.")
+    @ApiIntegrationErrors
     fun getExpoValidation(): ResponseEntity<ExpoValidationResponse> = ResponseEntity.ok(getExpoValidationService.execute())
 
     @Operation(
@@ -126,11 +153,7 @@ class ExpoController(
     )
     @PatchMapping("/{expo_id}")
     @ApiResponse(responseCode = "204", description = "처리 완료 (본문 없음)")
-    @ApiError(status = 400, description = "입력 값·요청 형식·기간·식별자가 올바르지 않습니다.")
-    @ApiError(status = 404, description = "요청한 박람회·프로그램·회차·이미지 또는 연동 대상이 없습니다.")
-    @ApiError(status = 409, description = "삭제·변경 진행 상태, 버전, 신청 이력, 정원 또는 이미지 연결이 충돌합니다.")
-    @ApiError(status = 502, description = "연동 서비스 응답 상태 또는 본문이 올바르지 않습니다.")
-    @ApiError(status = 503, description = "연동 설정이 없거나 서비스·이미지 저장소에 연결할 수 없습니다.")
+    @ApiMutationErrors
     fun updateExpo(
         @PathVariable("expo_id") expoId: String,
         @Valid @RequestBody request: UpdateExpoRequest,
@@ -142,10 +165,9 @@ class ExpoController(
     @DeleteMapping("/{expo_id}")
     @Operation(summary = "박람회 삭제")
     @ApiResponse(responseCode = "204", description = "처리 완료 (본문 없음)")
-    @ApiError(status = 404, description = "요청한 박람회·프로그램·회차·이미지 또는 연동 대상이 없습니다.")
-    @ApiError(status = 409, description = "삭제·변경 진행 상태, 버전, 신청 이력, 정원 또는 이미지 연결이 충돌합니다.")
-    @ApiError(status = 502, description = "연동 서비스 응답 상태 또는 본문이 올바르지 않습니다.")
-    @ApiError(status = 503, description = "연동 설정이 없거나 서비스·이미지 저장소에 연결할 수 없습니다.")
+    @ApiNotFoundError
+    @ApiConflictError
+    @ApiIntegrationErrors
     fun deleteExpo(
         @PathVariable("expo_id") expoId: String,
     ): ResponseEntity<Void> {

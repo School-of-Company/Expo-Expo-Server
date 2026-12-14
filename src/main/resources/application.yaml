@@ -12,11 +12,29 @@ springdoc:
     disable-swagger-default-url: true
 
 spring:
+  cloud:
+    openfeign:
+      http2client:
+        enabled: true
+      httpclient:
+        connection-timeout: 3000
+        follow-redirects: false
+      client:
+        config:
+          default:
+            connectTimeout: 3000
+            readTimeout: 5000
+            followRedirects: false
   application:
     name: expo-expo-server
   main:
     # stdout은 JSON 로그 줄만 둔다(배너는 여러 줄 평문이라 로그 수집기가 줄마다 깨진 로그로 받는다)
     banner-mode: "off"
+  task:
+    scheduling:
+      pool:
+        size: ${SPRING_TASK_SCHEDULING_POOL_SIZE:4}
+      thread-name-prefix: sched-
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:}
     consumer:
@@ -29,8 +47,11 @@ spring:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
       acks: all
+      # kafkajs(Form·Notification)는 zstd를 풀지 못한다. 모든 소비자가 읽는 gzip을 기본으로 둔다.
+      compression-type: ${KAFKA_PRODUCER_COMPRESSION_TYPE:gzip}
       properties:
         enable.idempotence: true
+        max.request.size: ${KAFKA_PRODUCER_MAX_REQUEST_SIZE:5242880}
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/expo}
     username: ${DB_USERNAME:expo}
@@ -53,17 +74,26 @@ logging:
 
 image:
   public-base-url: ${IMAGE_PUBLIC_BASE_URL:http://localhost:8080}
+  cleanup:
+    delay-ms: ${IMAGE_CLEANUP_DELAY_MS:3600000}
+    batch-size: ${IMAGE_CLEANUP_BATCH_SIZE:100}
   storage:
     active: ${IMAGE_STORAGE_PROVIDER:local}
     local:
       directory: ${IMAGE_STORAGE_DIRECTORY:./data/images}
 
 expo:
+  member-roles:
+    enabled: ${EXPO_MEMBER_ROLES_ENABLED:false}
+  # 새 박람회 기능 기본값(사전등록만 ON). 기능 설정 화면 공개 전까지 false로 두면 새 박람회도 모든 기능 ON. docs/expo-feature-settings.md
+  features:
+    new-expo-defaults-enabled: ${EXPO_FEATURE_NEW_DEFAULTS_ENABLED:false}
   standard-created:
     enabled: ${KAFKA_STANDARD_CREATED_ENABLED:false}
   # 박람회·프로그램 변경 이벤트(expo.expo.changed) 아웃박스와 릴레이. docs/expo-change-events.md
   events:
     enabled: ${KAFKA_EXPO_EVENTS_ENABLED:false}
+    recovery-delay-ms: ${KAFKA_EXPO_EVENTS_RECOVERY_DELAY_MS:60000}
     relay-delay-ms: ${KAFKA_EXPO_EVENTS_RELAY_DELAY_MS:1000}
     batch-size: ${KAFKA_EXPO_EVENTS_BATCH_SIZE:100}
   form-service-url: ${FORM_SERVICE_URL:}
@@ -71,6 +101,9 @@ expo:
     user-service-url: ${USER_SERVICE_URL:}
     application-service-url: ${APPLICATION_SERVICE_URL:}
   training:
+    operations:
+      recovery-delay-ms: ${TRAINING_OPERATIONS_RECOVERY_DELAY_MS:30000}
+      batch-size: ${TRAINING_OPERATIONS_BATCH_SIZE:20}
     sms:
       enabled: ${KAFKA_TRAINING_SMS_ENABLED:false}
       contract-verified: ${KAFKA_TRAINING_SMS_CONTRACT_VERIFIED:false}

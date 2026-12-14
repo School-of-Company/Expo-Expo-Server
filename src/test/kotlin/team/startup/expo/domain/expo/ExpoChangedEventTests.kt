@@ -74,6 +74,13 @@ class ExpoChangedEventTests {
         json.path("standardPrograms")[1].path("revision").asLong() shouldBe 3
         json.path("standardPrograms")[1].path("groupId").asString() shouldBe group.toString()
         json.path("trainingPrograms")[0].path("category").asString() shouldBe "CHOICE"
+        // 카테고리 없는 프로그램은 V46 이전 출석 동작을 규칙으로 싣는다.
+        json.path("standardPrograms")[0].path("categoryId").isNull shouldBe true
+        json.path("standardPrograms")[0].path("entryTimeCheck").asBoolean() shouldBe true
+        json.path("standardPrograms")[0].path("personType").asString() shouldBe "PARTICIPANT"
+        json.path("trainingPrograms")[0].path("entryTimeCheck").asBoolean() shouldBe false
+        json.path("trainingPrograms")[0].path("recordsLeave").asBoolean() shouldBe true
+        json.path("trainingPrograms")[0].path("personType").asString() shouldBe "TRAINEE"
         json.path("preregisterSessions")[0].path("startedAt").asString() shouldBe "2030-01-01T01:00:00Z"
         json.path("preregisterSessions")[0].path("capacity").asInt() shouldBe 30
         json.path("preregisterSessions")[0].path("revision").asLong() shouldBe 2

@@ -1,54 +1,46 @@
 package team.startup.expo.domain.expo.repository
 
-import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
+import team.startup.expo.domain.expo.entity.ProgramPersonType
 import team.startup.expo.domain.expo.presentation.dto.request.ProgramPolicyRequest
 import team.startup.expo.domain.expo.presentation.dto.request.ProgramSessionPageRequest
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramDefinition
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramType
+import team.startup.expo.domain.standard.repository.StandardProgramRepository
 import team.startup.expo.domain.training.entity.Category
 import tools.jackson.databind.ObjectMapper
 import java.util.UUID
 
 @Repository
 class ProgramSessionQueryRepository(
-    private val jdbc: JdbcTemplate,
+    private val programs: StandardProgramRepository,
     private val mapper: ObjectMapper,
 ) {
-    fun version(expoId: String): String =
-        requireNotNull(
-            jdbc.queryForObject(
-                "SELECT md5(COALESCE(string_agg(program_type || ':' || definition::text, ',' ORDER BY program_type, id), '')) FROM ($SOURCE) programs",
-                String::class.java,
-                expoId,
-                expoId,
-            ),
-        )
+    fun version(expoId: String): String = programs.sessionVersion(expoId)
 
     fun count(
         expoId: String,
         request: ProgramSessionPageRequest,
-    ): Long =
-        requireNotNull(
-            jdbc.queryForObject(
-                "SELECT count(*) FROM ($SOURCE) programs WHERE $FILTER",
-                Long::class.java,
-                *parameters(expoId, request),
-            ),
-        )
+    ): Long = programs.sessionCount(expoId, request.programType?.name, request.groupId, request.programId)
 
     fun page(
         expoId: String,
         request: ProgramSessionPageRequest,
     ): List<ProgramDefinition> =
-        jdbc.query(
-            "SELECT program_type, definition::text FROM ($SOURCE) programs WHERE $FILTER ORDER BY program_type, id LIMIT ? OFFSET ?",
-            { row, _ ->
-                val node = mapper.readTree(row.getString(2))
+        programs
+            .sessionPage(
+                expoId,
+                request.programType?.name,
+                request.groupId,
+                request.programId,
+                request.size,
+                request.page.toLong() * request.size,
+            ).map { row ->
+                val node = mapper.readTree(row.payload)
                 val policy = node.get("policy_json")?.takeUnless { it.isNull }?.asString()
                 ProgramDefinition(
                     expoId = expoId,
-                    programType = ProgramType.valueOf(row.getString(1)),
+                    programType = ProgramType.valueOf(row.programType),
                     id = node.get("id").asLong(),
                     title = node.get("title").asString(),
                     startedAt = node.get("started_at").asString(),
@@ -63,34 +55,10 @@ class ProgramSessionQueryRepository(
                     policy = policy?.let { mapper.readValue(it, ProgramPolicyRequest::class.java) },
                     revision = node.get("revision").asLong(),
                     place = node.get("place")?.takeUnless { it.isNull }?.asString(),
+                    categoryId = node.get("category_id")?.takeUnless { it.isNull }?.asLong(),
+                    entryTimeCheck = node.get("entry_time_check").asBoolean(),
+                    recordsLeave = node.get("records_leave").asBoolean(),
+                    personType = ProgramPersonType.valueOf(node.get("person_type").asString()),
                 )
-            },
-            *parameters(expoId, request),
-            request.size,
-            request.page.toLong() * request.size,
-        )
-
-    private fun parameters(
-        expoId: String,
-        request: ProgramSessionPageRequest,
-    ): Array<Any?> =
-        arrayOf(
-            expoId,
-            expoId,
-            request.programType?.name,
-            request.programType?.name,
-            request.groupId?.toString(),
-            request.groupId?.toString(),
-            request.programId,
-            request.programId,
-        )
-
-    private companion object {
-        const val SOURCE =
-            "SELECT 'STANDARD' AS program_type, id, to_jsonb(p) AS definition FROM tb_standard_program p WHERE expo_id = ? " +
-                "UNION ALL SELECT 'TRAINING', id, to_jsonb(p) FROM tb_training_program p WHERE expo_id = ?"
-        const val FILTER =
-            "(?::text IS NULL OR program_type = ?) AND " +
-                "(?::text IS NULL OR definition->>'group_id' = ?) AND (?::bigint IS NULL OR id = ?)"
-    }
+            }
 }

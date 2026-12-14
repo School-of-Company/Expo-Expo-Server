@@ -5,19 +5,22 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import team.startup.expo.domain.expo.repository.ExpoRepository
+import team.startup.expo.domain.expo.service.ExpoFeatureSupport
 import team.startup.expo.domain.expo.service.ProgramPolicySupport
 import team.startup.expo.domain.standard.presentation.dto.response.StandardProgramTitleResponse
 import team.startup.expo.domain.standard.repository.StandardProgramRepository
 import team.startup.expo.domain.standard.service.GetStandardProgramService
+import team.startup.expo.global.common.time.EXPO_TIME_ZONE
+import team.startup.expo.global.common.time.toProgramLocalDateTime
 import team.startup.expo.global.exception.ExpectedException
 import java.time.Instant
-import java.time.LocalDateTime
 import java.time.ZoneId
 
 @Service
 class GetStandardProgramServiceImpl(
     private val expoRepository: ExpoRepository,
     private val policies: ProgramPolicySupport,
+    private val features: ExpoFeatureSupport,
     private val standardProgramRepository: StandardProgramRepository,
 ) : GetStandardProgramService {
     @Transactional(readOnly = true)
@@ -42,6 +45,11 @@ class GetStandardProgramServiceImpl(
             groupId = program.groupId,
             policy = policies.policy(program.policyJson),
             revision = program.revision,
+            featureEnabled = features.enabled(expoId, "STANDARD_PROGRAM"),
+            categoryId = program.categoryId,
+            entryTimeCheck = program.entryTimeCheck,
+            recordsLeave = program.recordsLeave,
+            personType = program.personType,
         )
     }
 
@@ -49,9 +57,17 @@ class GetStandardProgramServiceImpl(
     private fun toInstant(value: String?): Instant? =
         value
             ?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { LocalDateTime.parse(it.trim().replace(' ', 'T')).atZone(SEOUL).toInstant() }.getOrNull() }
+            ?.let {
+                runCatching {
+                    it
+                        .trim()
+                        .toProgramLocalDateTime()
+                        .atZone(SEOUL)
+                        .toInstant()
+                }.getOrNull()
+            }
 
     private companion object {
-        val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
+        val SEOUL: ZoneId = ZoneId.of(EXPO_TIME_ZONE)
     }
 }

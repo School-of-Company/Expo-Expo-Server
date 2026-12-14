@@ -17,6 +17,7 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.context.annotation.Bean
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -25,8 +26,12 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import team.startup.expo.domain.expo.entity.Expo
+import team.startup.expo.domain.expo.presentation.dto.request.ProgramPolicyRequest
+import team.startup.expo.domain.expo.presentation.dto.response.ProgramDefinition
+import team.startup.expo.domain.expo.presentation.dto.response.ProgramType
 import team.startup.expo.domain.expo.repository.ExpoRepository
 import team.startup.expo.domain.expo.repository.ProgramChangeRepository
+import team.startup.expo.domain.expo.service.ProgramPolicySupport
 import team.startup.expo.domain.image.entity.ExpoImage
 import team.startup.expo.domain.standard.entity.StandardProgram
 import team.startup.expo.domain.standard.repository.StandardProgramRepository
@@ -40,6 +45,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.security.MessageDigest
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -92,7 +98,77 @@ class ProgramPoliciesPostgresHttpTests {
     @Autowired
     private lateinit var programChanges: ProgramChangeRepository
 
+    @Autowired
+    private lateinit var policies: ProgramPolicySupport
+
     private val http = HttpClient.newHttpClient()
+
+    @Test
+    fun `form checks fetch a shared form and capabilities once per validation call`() {
+        val definitions =
+            (1..10).map { capacity ->
+                definition(
+                    mapper.readValue(policy(capacity = capacity), ProgramPolicyRequest::class.java).copy(autoPromotionEnabled = false),
+                )
+            }
+
+        repeat(2) { invocation ->
+            val checks = policies.checkForms(definitions)
+            checks.size shouldBe 10
+            checks.values.all { it.version == 0L && it.failure == null } shouldBe true
+            calls.count { it.first == "/internal/forms/by-id/$STANDARD_FORM" } shouldBe invocation + 1
+            calls.count { it.first == "/internal/expos/$EXPO/program-policy-capabilities" } shouldBe invocation + 1
+        }
+    }
+
+    @Test
+    fun `different forms share capabilities for the same expo`() {
+        val definitions =
+            listOf(STANDARD_FORM, TRAINING_FORM).map { form ->
+                definition(
+                    mapper.readValue(policy(form = form), ProgramPolicyRequest::class.java).copy(autoPromotionEnabled = false),
+                ).copy(programType = if (form == STANDARD_FORM) ProgramType.STANDARD else ProgramType.TRAINING)
+            }
+
+        policies.checkForms(definitions).values.all { it.failure == null } shouldBe true
+        calls.count { it.first.startsWith("/internal/forms/by-id/") } shouldBe 2
+        calls.count { it.first == "/internal/expos/$EXPO/program-policy-capabilities" } shouldBe 1
+    }
+
+    @Test
+    fun `shared form results still validate each policy period and guardian version`() {
+        formQuestions = guardianQuestions()
+        val policy = mapper.readValue(guardianPolicy(), ProgramPolicyRequest::class.java)
+        val definitions =
+            listOf(
+                definition(policy.copy(applicationStartedAt = Instant.parse("2026-09-30T00:00:00Z"))),
+                definition(policy.copy(guardianPolicy = requireNotNull(policy.guardianPolicy).copy(formVersion = 2))),
+                definition(policy),
+            )
+
+        val checks = policies.checkForms(definitions).values.toList()
+        checks.map { it.failure?.status } shouldBe listOf(HttpStatus.BAD_REQUEST, HttpStatus.CONFLICT, null)
+        checks[0].failure?.message shouldBe "폼 기간이 프로그램 모집 기간을 포함해야 합니다."
+        checks[1].failure?.message shouldBe "보호자 정책의 폼 버전이 변경됐습니다. 문항을 다시 연결해 주세요."
+        calls.count { it.first == "/internal/forms/by-id/$STANDARD_FORM" } shouldBe 1
+    }
+
+    @Test
+    fun `shared form lookup failure is recorded for every distinct policy without refetching`() {
+        val form = UUID.randomUUID()
+        val definitions =
+            (1..3).map { capacity ->
+                definition(mapper.readValue(policy(capacity = capacity, form = form.toString()), ProgramPolicyRequest::class.java))
+            }
+
+        val checks = policies.checkForms(definitions)
+        checks.size shouldBe 3
+        checks.values.map { it.failure?.status } shouldBe List(3) { HttpStatus.NOT_FOUND }
+        calls.count { it.first == "/internal/forms/by-id/$form" } shouldBe 1
+    }
+
+    private fun definition(policy: ProgramPolicyRequest): ProgramDefinition =
+        ProgramDefinition(EXPO, ProgramType.STANDARD, null, "program", "", "", groupId = UUID.randomUUID(), policy = policy, revision = 0)
 
     @BeforeEach
     fun setUp() {
@@ -129,7 +205,7 @@ class ProgramPoliciesPostgresHttpTests {
         jdbc.execute("TRUNCATE test_admission, test_change_receipt")
         expos.saveAll(
             listOf(EXPO, OTHER).map { id ->
-                Expo(id, "expo", "description", "2026-10-11", "2026-10-12", "place", "", "127", "37", 0, 0)
+                Expo(id, "expo", "description", "2026-10-11", "2026-10-14", "place", "", "127", "37", 0, 0)
             },
         )
     }
@@ -1662,6 +1738,86 @@ class ProgramPoliciesPostgresHttpTests {
     }
 
     @Test
+    fun `program session pages preserve type and id order and combine column filters`() {
+        create("standard")
+        val group = list("standard")[0].get("groupId").asString()
+        request("/standard/$EXPO", "POST", body("standard", policy(group = group))).statusCode() shouldBe 201
+        create("standard")
+        create("training")
+        request("/training/$OTHER", "POST", body("training", policy = null)).statusCode() shouldBe 201
+
+        val all = sessionPage()
+        all.get("totalElements").asLong() shouldBe 4L
+        all.get("items").toList().map { it.get("programType").asString() to it.get("id").asLong() } shouldBe
+            listOf("STANDARD" to 1L, "STANDARD" to 2L, "STANDARD" to 3L, "TRAINING" to 1L)
+        val version = all.get("definitionVersion").asString()
+        val first = sessionPage("size=2")
+        first.get("items").toList() shouldBe all.get("items").take(2)
+        val second = sessionPage("size=2&page=1&definitionVersion=$version")
+        second.get("page").asInt() shouldBe 1
+        second.get("size").asInt() shouldBe 2
+        second.get("totalElements").asLong() shouldBe 4L
+        second.get("items").toList() shouldBe all.get("items").drop(2)
+        sessionPage("size=2&page=2&definitionVersion=$version").get("items").size() shouldBe 0
+
+        val grouped = sessionPage("groupId=$group&size=1")
+        grouped.get("totalElements").asLong() shouldBe 2L
+        grouped.get("items")[0] shouldBe all.get("items")[0]
+        sessionPage("groupId=$group&size=1&page=1&definitionVersion=$version").get("items")[0] shouldBe all.get("items")[1]
+        sessionPage("programType=TRAINING").get("items").toList() shouldBe listOf(all.get("items")[3])
+        sessionPage("programType=STANDARD&groupId=$group&programId=2").get("items").toList() shouldBe listOf(all.get("items")[1])
+        sessionPage("programType=TRAINING&programId=1").get("totalElements").asLong() shouldBe 1L
+        internal("/internal/expo/$EXPO/program-sessions?programType=TRAINING&groupId=$group").statusCode() shouldBe 404
+        internal("/internal/expo/$EXPO/program-sessions?programType=STANDARD&programId=99").statusCode() shouldBe 404
+    }
+
+    @Test
+    fun `program session version tracks revisions additions and deletions for both types`() {
+        val empty = sessionPage()
+        empty.get("totalElements").asLong() shouldBe 0L
+        empty.get("items").size() shouldBe 0
+        var version = empty.get("definitionVersion").asString()
+        listOf("standard", "training").forEach { type ->
+            request("/$type/$EXPO", "POST", body(type, policy = null)).statusCode() shouldBe 201
+            val created = sessionPage().get("definitionVersion").asString()
+            (created != version) shouldBe true
+            request("/$type/1", "PATCH", withPlace(body(type, policy = null, id = 1), "Room A")).statusCode() shouldBe 204
+            val updated = sessionPage()
+            updated
+                .get("items")
+                .first { it.get("programType").asString() == type.uppercase() }
+                .get("revision")
+                .asLong() shouldBe 2L
+            version = updated.get("definitionVersion").asString()
+            (version != created) shouldBe true
+            internal("/internal/expo/$EXPO/program-sessions?page=1&size=1&definitionVersion=$created").statusCode() shouldBe 409
+            request("/$type/1", "PATCH", body(type, policy = null, id = 1)).statusCode() shouldBe 204
+            sessionPage().get("definitionVersion").asString() shouldBe version
+        }
+        val expected =
+            MessageDigest
+                .getInstance("MD5")
+                .digest("STANDARD:1:2,TRAINING:1:2".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        version shouldBe expected
+        request("/training/$OTHER", "POST", body("training", policy = null)).statusCode() shouldBe 201
+        sessionPage().get("definitionVersion").asString() shouldBe version
+        listOf("standard", "training").forEach { type ->
+            request("/$type/1", "DELETE").statusCode() shouldBe 204
+            val deleted = sessionPage().get("definitionVersion").asString()
+            (deleted != version) shouldBe true
+            version = deleted
+        }
+        version shouldBe empty.get("definitionVersion").asString()
+    }
+
+    private fun sessionPage(query: String = ""): JsonNode {
+        val response = internal("/internal/expo/$EXPO/program-sessions?$query")
+        response.statusCode() shouldBe 200
+        return mapper.readTree(response.body())
+    }
+
+    @Test
     fun optionalPlacesSupportLegacyAndValidateLength() {
         listOf("standard", "training").forEach { type ->
             request("/$type/$EXPO", "POST", body(type, policy = null)).statusCode() shouldBe 201
@@ -1772,7 +1928,7 @@ class ProgramPoliciesPostgresHttpTests {
         standard: String?,
         training: String?,
     ): String =
-        """{"title":"expo","description":"description","startedDay":"2026-10-11","finishedDay":"2026-10-12","location":"place","coverImage":"","x":"127","y":"37","updateStandardProRequestDto":[${standard ?: ""}],"updateTrainingProRequestDto":[${training ?: ""}]}"""
+        """{"title":"expo","description":"description","startedDay":"2026-10-11","finishedDay":"2026-10-14","location":"place","coverImage":"","x":"127","y":"37","updateStandardProRequestDto":[${standard ?: ""}],"updateTrainingProRequestDto":[${training ?: ""}]}"""
 
     private fun request(
         path: String,

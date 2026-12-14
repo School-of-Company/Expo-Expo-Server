@@ -15,7 +15,6 @@ import team.startup.expo.domain.expo.presentation.dto.response.ProgramMutation
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramPolicyBulkResult
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramPolicyBulkStatus
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramType
-import team.startup.expo.domain.expo.repository.AdminChangeHistoryRepository
 import team.startup.expo.domain.expo.repository.ExpoRepository
 import team.startup.expo.domain.expo.repository.ProgramChangeRepository
 import team.startup.expo.domain.expo.repository.ProgramFormChangeRepository
@@ -28,11 +27,11 @@ import team.startup.expo.domain.training.repository.TrainingSmsOutboxRepository
 import team.startup.expo.global.common.time.toProgramLocalDateTime
 import team.startup.expo.global.exception.ExpectedException
 import tools.jackson.databind.ObjectMapper
-import java.time.LocalDateTime
 import java.util.UUID
 
 @Component
 class ProgramPolicySupport(
+    private val admins: AdminAccessSupport,
     private val expos: ExpoRepository,
     private val operations: TrainingSmsOutboxRepository,
     private val changes: ProgramChangeRepository,
@@ -42,8 +41,8 @@ class ProgramPolicySupport(
     private val transactions: TransactionTemplate,
     private val mapper: ObjectMapper,
     private val forms: ProgramFormChangeRepository,
-    private val history: AdminChangeHistoryRepository,
     private val events: ExpoEventSupport,
+    private val categories: ProgramCategorySupport,
 ) {
     private val pendingForms = ThreadLocal<MutableList<ProgramDefinition>>()
     private val checkedForms = ThreadLocal<Map<Any, FormCheck>>()
@@ -66,6 +65,10 @@ class ProgramPolicySupport(
             policy = policy(program.policyJson),
             revision = program.revision,
             place = program.place,
+            categoryId = program.categoryId,
+            entryTimeCheck = program.entryTimeCheck,
+            recordsLeave = program.recordsLeave,
+            personType = program.personType,
         )
 
     fun definition(program: TrainingProgram): ProgramDefinition =
@@ -81,10 +84,17 @@ class ProgramPolicySupport(
             policy(program.policyJson),
             program.revision,
             place = program.place,
+            categoryId = program.categoryId,
+            entryTimeCheck = program.entryTimeCheck,
+            recordsLeave = program.recordsLeave,
+            personType = program.personType,
         )
 
-    fun ensureAvailable(expoId: String) {
-        if (expos.existsByIdAndDeletingAtIsNotNull(expoId)) conflict("삭제 중인 박람회입니다.")
+    fun ensureAvailable(
+        expoId: String,
+        allowDeleting: Boolean = false,
+    ) {
+        if (!allowDeleting && expos.existsByIdAndDeletingAtIsNotNull(expoId)) conflict("삭제 중인 박람회입니다.")
         if (changes.existsById(expoId)) conflict("진행 중인 프로그램 변경을 먼저 재시도해 주세요.")
     }
 
@@ -101,11 +111,7 @@ class ProgramPolicySupport(
         type: ProgramType,
     ): Map<Long, Long> {
         val pending = changes.findByIdOrNull(expoId) ?: return emptyMap()
-        return payload(pending)
-            .mutations
-            .mapNotNull { it.previous }
-            .filter { it.programType == type }
-            .associate { requireNotNull(it.id) to (it.revision + 1) }
+        return payload(pending).pendingRevisions(type)
     }
 
     fun payload(change: ProgramChange): ProgramChangePayload = mapper.readValue(change.payloadJson, ProgramChangePayload::class.java)
@@ -119,6 +125,7 @@ class ProgramPolicySupport(
         category: Category?,
         policy: ProgramPolicyRequest?,
         place: String? = null,
+        categoryId: Long? = null,
     ): ProgramDefinition {
         ensureAvailable(expoId)
         val group = policy?.groupId ?: UUID.randomUUID()
@@ -139,7 +146,7 @@ class ProgramPolicySupport(
                 place?.trim()?.takeIf {
                     it.isNotEmpty()
                 },
-            )
+            ).let { categories.apply(it, categoryId) }
         validateLabels(result)
         validate(result, policy?.groupId)
         return result
@@ -154,21 +161,23 @@ class ProgramPolicySupport(
         policy: ProgramPolicyRequest?,
         revision: Long?,
         place: String? = null,
+        categoryId: Long? = null,
     ): ProgramMutation? {
         if ((current.policy != null || policy != null) && revision == null) {
             throw ExpectedException(HttpStatus.BAD_REQUEST, "프로그램 정책 변경에는 revision이 필요합니다.")
         }
         val group = policy?.groupId ?: current.groupId
         val desired =
-            current.copy(
-                title = title,
-                place = if (place == null) current.place else place.trim().takeIf { it.isNotEmpty() },
-                startedAt = storedIfSameTime(startedAt, current.startedAt),
-                endedAt = storedIfSameTime(endedAt, current.endedAt),
-                category = category,
-                groupId = group,
-                policy = policy?.copy(groupId = group) ?: current.policy,
-            )
+            current
+                .copy(
+                    title = title,
+                    place = if (place == null) current.place else place.trim().takeIf { it.isNotEmpty() },
+                    startedAt = storedIfSameTime(startedAt, current.startedAt),
+                    endedAt = storedIfSameTime(endedAt, current.endedAt),
+                    category = category,
+                    groupId = group,
+                    policy = policy?.copy(groupId = group) ?: current.policy,
+                ).let { categories.apply(it, categoryId) }
         if (revision != null && revision != current.revision) {
             if (revision == current.revision - 1 && desired == current) return null
             conflict("프로그램 버전이 변경됐습니다. 다시 조회해 주세요.")
@@ -216,7 +225,7 @@ class ProgramPolicySupport(
                         expoId,
                         commandJson = command,
                         payloadJson = mapper.writeValueAsString(payload),
-                        adminId = history.currentAdminId(),
+                        adminId = admins.currentAdminId(),
                     ),
                 ).also {
                     // 진행 중인 변경이 생기면 프로그램 조회가 409가 되므로 이벤트로도 알린다(programChangePending).
@@ -259,9 +268,7 @@ class ProgramPolicySupport(
                                 current.revision,
                             ).also {
                                 result(
-                                    if (it ==
-                                        null
-                                    ) {
+                                    if (it == null) {
                                         ProgramPolicyBulkStatus.UNCHANGED
                                     } else {
                                         ProgramPolicyBulkStatus.UPDATED
@@ -294,8 +301,8 @@ class ProgramPolicySupport(
         linkedGroup: UUID?,
         validateForm: Boolean = true,
     ) {
-        val start = LocalDateTime.parse(definition.startedAt.replace(' ', 'T'))
-        val end = LocalDateTime.parse(definition.endedAt.replace(' ', 'T'))
+        val start = definition.startedAt.toProgramLocalDateTime()
+        val end = definition.endedAt.toProgramLocalDateTime()
         if (!start.isBefore(end)) throw ExpectedException(HttpStatus.BAD_REQUEST, "프로그램 시작은 종료보다 빨라야 합니다.")
         definition.policy?.validate()
         if (linkedGroup != null) {
@@ -368,19 +375,23 @@ class ProgramPolicySupport(
     }
 
     // 트랜잭션 밖에서 호출한다. 폼 변경 행은 지우지 않으므로 조회 전 행 수가 락 안에서도 같으면 그사이 새 폼 변경이 없었다.
-    fun checkForms(definitions: List<ProgramDefinition>): Map<Any, FormCheck> =
-        definitions.filter { it.policy != null }.associateBy(::formKey).mapValues { (_, definition) ->
-            val version = forms.version(requireNotNull(definition.policy).formId)
+    fun checkForms(definitions: List<ProgramDefinition>): Map<Any, FormCheck> {
+        val versions = mutableMapOf<UUID, Long?>()
+        val validateForm = client.formValidator()
+        return definitions.filter { it.policy != null }.associateBy(::formKey).mapValues { (_, definition) ->
+            val formId = requireNotNull(definition.policy).formId
+            val version = if (formId in versions) versions[formId] else forms.version(formId).also { versions[formId] = it }
             val failure =
                 try {
                     definition.policy.validate()
-                    if (version != null) client.validateForm(definition)
+                    if (version != null) validateForm(definition)
                     null
                 } catch (exception: ExpectedException) {
                     exception
                 }
             FormCheck(version, failure)
         }
+    }
 
     private fun checkForm(
         definition: ProgramDefinition,
@@ -397,7 +408,7 @@ class ProgramPolicySupport(
     }
 
     // Form 검증 결과는 행사·유형·정책으로만 정해진다. 묶음 ID는 생성할 때마다 새로 정해지므로 뺀다.
-    private fun formKey(definition: ProgramDefinition): Any =
+    fun formKey(definition: ProgramDefinition): Any =
         Triple(definition.expoId, definition.programType, definition.policy?.copy(groupId = null))
 
     data class FormCheck(

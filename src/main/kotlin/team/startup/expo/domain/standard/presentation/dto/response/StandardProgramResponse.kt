@@ -1,6 +1,7 @@
 package team.startup.expo.domain.standard.presentation.dto.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import team.startup.expo.domain.expo.entity.ProgramPersonType
 import team.startup.expo.domain.expo.presentation.dto.request.ProgramPolicyRequest
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramType
 import java.time.Instant
@@ -29,6 +30,14 @@ data class StandardProgramResponse(
     val pendingRevision: Long? = null,
     @field:Schema(description = "Session place; null means location to be announced")
     val place: String? = null,
+    @field:Schema(
+        description =
+            "이 프로그램 종류 기능(STANDARD_PROGRAM/TRAINING_PROGRAM)의 실효 값. false면 신규 신청을 받지 않으며(FEATURE_DISABLED) " +
+                "빈 목록·없는 프로그램과 다릅니다. 목록·내부 조회에서만 채웁니다.",
+        example = "true",
+        nullable = true,
+    )
+    val featureEnabled: Boolean? = null,
 )
 
 data class StandardProgramParticipantResponse(
@@ -40,9 +49,9 @@ data class StandardProgramParticipantResponse(
     val programName: String,
     @field:Schema(description = "출석 여부", example = "true")
     val status: Boolean,
-    @field:Schema(description = "입장 시각 HH:mm:ss", example = "10:00:00")
+    @field:Schema(description = "입장 시각 HH:mm", example = "10:00")
     val entryTime: String?,
-    @field:Schema(description = "퇴장 시각 HH:mm:ss", example = "11:00:00")
+    @field:Schema(description = "퇴장 시각 HH:mm", example = "11:00")
     val leaveTime: String?,
 )
 
@@ -69,4 +78,20 @@ data class StandardProgramTitleResponse(
     val pendingRevision: Long? = null,
     @field:Schema(description = "Session place; null means location to be announced")
     val place: String? = null,
+    @field:Schema(
+        description =
+            "이 프로그램 종류 기능(STANDARD_PROGRAM/TRAINING_PROGRAM)의 실효 값. false면 신규 신청을 받지 않으며(FEATURE_DISABLED) " +
+                "빈 목록·없는 프로그램과 다릅니다. 목록·내부 조회에서만 채웁니다.",
+        example = "true",
+        nullable = true,
+    )
+    val featureEnabled: Boolean? = null,
+    @field:Schema(description = "프로그램 카테고리 식별자. 고르지 않았거나 카테고리가 지워졌으면 null", example = "1", nullable = true)
+    val categoryId: Long?,
+    @field:Schema(description = "입실 시간대 검사 여부", example = "true")
+    val entryTimeCheck: Boolean,
+    @field:Schema(description = "퇴장 기록 여부", example = "true")
+    val recordsLeave: Boolean,
+    @field:Schema(description = "출석 식별자 종류 PARTICIPANT 또는 TRAINEE", example = "PARTICIPANT")
+    val personType: ProgramPersonType,
 )

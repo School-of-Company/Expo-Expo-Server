@@ -7,10 +7,7 @@ import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
 import org.hibernate.validator.constraints.CodePointLength
-import org.springframework.http.HttpStatus
-import team.startup.expo.domain.expo.presentation.dto.request.ProgramPolicyRequest
 import team.startup.expo.domain.training.entity.Category
-import team.startup.expo.global.exception.ExpectedException
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -53,9 +50,13 @@ data class UpdateExpoRequest(
     val preregisterNonTeacherCapacity: Int? = null,
 ) {
     fun validatePeriod() {
-        if (finishedDay.isBefore(startedDay)) {
-            throw ExpectedException(HttpStatus.BAD_REQUEST, "박람회 종료일은 시작일보다 빠를 수 없습니다.")
-        }
+        validateExpoPeriod(startedDay, finishedDay)
+        validateProgramPeriod(
+            startedDay,
+            finishedDay,
+            updateStandardProRequestDto.map { ProgramSchedule(it.title, it.startedAt, it.endedAt) } +
+                updateTrainingProRequestDto.map { ProgramSchedule(it.title, it.startedAt, it.endedAt) },
+        )
     }
 
     fun validatePreregisterCapacities() = validateTargetCapacities(preregisterTeacherCapacity, preregisterNonTeacherCapacity)
@@ -66,7 +67,7 @@ data class UpdateStandardProgramRequest(
     @field:Positive
     @field:Schema(description = "식별자", example = "1")
     val id: Long? = null,
-    @field:CodePointLength(max = 50)
+    @field:CodePointLength(max = PROGRAM_TITLE_MAX_LENGTH)
     @field:Schema(description = "제목", example = "예시 박람회")
     val title: String,
     @field:JsonFormat(pattern = "yyyy-MM-dd HH:mm")
@@ -81,9 +82,17 @@ data class UpdateStandardProgramRequest(
     @field:jakarta.validation.constraints.Positive
     @field:Schema(description = "조회한 정의 버전", example = "1")
     val revision: Long? = null,
-    @field:CodePointLength(max = 255)
+    @field:CodePointLength(max = NOTICE_PLACE_MAX_LENGTH)
     @field:Schema(description = "Optional place: omitted/null preserves on update; blank clears; max 255 UTF-16 units, no control chars")
     val place: String? = null,
+    @field:Positive
+    @field:Schema(
+        description =
+            "같은 박람회의 프로그램 카테고리 식별자. 주면 카테고리의 출석 규칙을 복사합니다. " +
+                "생성에서 생략하면 프로그램 유형의 기본 규칙, 수정에서 생략하면 현재 카테고리와 규칙을 유지합니다.",
+        example = "1",
+    )
+    val categoryId: Long? = null,
 )
 
 @Schema(name = "ExpoUpdateTrainingProgramRequest")
@@ -91,7 +100,7 @@ data class UpdateTrainingProgramRequest(
     @field:Positive
     @field:Schema(description = "식별자", example = "1")
     val id: Long? = null,
-    @field:CodePointLength(max = 50)
+    @field:CodePointLength(max = PROGRAM_TITLE_MAX_LENGTH)
     @field:Schema(description = "제목", example = "예시 박람회")
     val title: String,
     @field:JsonFormat(pattern = "yyyy-MM-dd HH:mm")
@@ -108,7 +117,15 @@ data class UpdateTrainingProgramRequest(
     @field:jakarta.validation.constraints.Positive
     @field:Schema(description = "조회한 정의 버전", example = "1")
     val revision: Long? = null,
-    @field:CodePointLength(max = 255)
+    @field:CodePointLength(max = NOTICE_PLACE_MAX_LENGTH)
     @field:Schema(description = "Optional place: omitted/null preserves on update; blank clears; max 255 UTF-16 units, no control chars")
     val place: String? = null,
+    @field:Positive
+    @field:Schema(
+        description =
+            "같은 박람회의 프로그램 카테고리 식별자. 주면 카테고리의 출석 규칙을 복사합니다. " +
+                "생성에서 생략하면 프로그램 유형의 기본 규칙, 수정에서 생략하면 현재 카테고리와 규칙을 유지합니다.",
+        example = "1",
+    )
+    val categoryId: Long? = null,
 )

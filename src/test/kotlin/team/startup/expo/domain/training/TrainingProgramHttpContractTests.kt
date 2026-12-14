@@ -101,7 +101,28 @@ class TrainingProgramHttpContractTests {
         java.util.UUID
             .fromString(program.get("groupId").asString())
             .toString() shouldBe program.get("groupId").asString()
-        listOf("expoId", "programType", "groupId", "policy", "revision", "pendingRevision", "place").forEach { program.remove(it) }
+        program.get("featureEnabled").asBoolean() shouldBe true
+        // 카테고리 없는 연수는 지금의 출석 동작(입실 시간 검사 없음, 퇴장 기록, 연수자)을 규칙으로 싣는다.
+        program.get("categoryId").isNull shouldBe true
+        program.get("entryTimeCheck").asBoolean() shouldBe false
+        program.get("recordsLeave").asBoolean() shouldBe true
+        program.get("personType").asString() shouldBe "TRAINEE"
+        listOf(
+            "expoId",
+            "programType",
+            "groupId",
+            "policy",
+            "revision",
+            "pendingRevision",
+            "place",
+            "featureEnabled",
+            "categoryId",
+            "entryTimeCheck",
+            "recordsLeave",
+            "personType",
+        ).forEach {
+            program.remove(it)
+        }
         program.toString() shouldBe
             """{"id":1,"title":"연수","startedAt":"2026-09-24T10:00","endedAt":"2026-09-24T11:00","category":"ESSENTIAL"}"""
     }
@@ -124,6 +145,21 @@ class TrainingProgramHttpContractTests {
         programs[0].get("title").asString() shouldBe "변경"
         programs[0].get("startedAt").asString() shouldBe "2026-09-24T12:00"
         programs[1].get("category").asString() shouldBe "CHOICE"
+    }
+
+    @Test
+    fun `연수 일정은 저장된 박람회 기간 안이어야 하고 경계일은 허용한다`() {
+        val outside = PROGRAM.replace("2026-09-24 10:00", "2026-09-23 10:00")
+        val response = request("POST", "/training/training-test-expo", outside)
+        response.statusCode() shouldBe 400
+        objectMapper.readTree(response.body()).get("message").asString() shouldBe "프로그램 일정은 박람회 기간(2026-09-24 ~ 2026-09-25) 안이어야 합니다. (연수)"
+        request("POST", "/training/list/training-test-expo", "[$PROGRAM,$outside]").statusCode() shouldBe 400
+        trainingProgramRepository.count() shouldBe 0
+
+        val boundary = PROGRAM.replace("2026-09-24 10:00", "2026-09-24 00:00").replace("2026-09-24 11:00", "2026-09-25 23:59")
+        request("POST", "/training/list/training-test-expo", "[$boundary]").statusCode() shouldBe 201
+        request("PATCH", "/training/1", PROGRAM.replace("2026-09-24 11:00", "2026-09-26 00:00")).statusCode() shouldBe 400
+        trainingProgramRepository.findById(1).orElseThrow().endedAt shouldBe "2026-09-25T23:59"
     }
 
     @Test

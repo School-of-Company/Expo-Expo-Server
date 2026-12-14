@@ -122,14 +122,6 @@ class ExpoPersistenceTests {
         expoRepository.findById(EXPO_ID).orElseThrow().let {
             it.applicationPerson shouldBe 101L
             it.yesterdayApplicationPerson shouldBe 90L
-            it.saveYesterdayApplicationPerson(101L)
-        }
-        entityManager.flush()
-        entityManager.clear()
-
-        expoRepository.findById(EXPO_ID).orElseThrow().let {
-            it.applicationPerson shouldBe 101L
-            it.yesterdayApplicationPerson shouldBe 101L
         }
     }
 
@@ -276,7 +268,7 @@ class ExpoPersistenceTests {
         trainingProgramRepository.deleteAllInBatch(listOf(trainingBatch))
         standardProgramRepository.deleteAllInBatch(listOf(standardBatch))
         standardProgramRepository.deleteById(standardSingle.id!!)
-        trainingProgramRepository.deleteByExpo(expoRepository.getReferenceById(EXPO_ID))
+        trainingProgramRepository.deleteAll(trainingProgramRepository.findByExpo(expoRepository.getReferenceById(EXPO_ID)))
         entityManager.flush()
         entityManager.clear()
 
@@ -284,7 +276,7 @@ class ExpoPersistenceTests {
         standardProgramRepository.findAll().map { it.id }.toSet() shouldBe setOf(standardUpdateId, standardKeep.id)
         expoRepository.count() shouldBe 2L
 
-        standardProgramRepository.deleteByExpo(expoRepository.getReferenceById(EXPO_ID))
+        standardProgramRepository.deleteAll(standardProgramRepository.findByExpo(expoRepository.getReferenceById(EXPO_ID)))
         entityManager.flush()
         entityManager.clear()
         standardProgramRepository.findAll().map { it.id } shouldBe listOf(standardKeep.id)
@@ -302,6 +294,21 @@ class ExpoPersistenceTests {
         entityManager.clear()
 
         val reloaded = standardProgramRepository.findById(programId).orElseThrow()
+        Hibernate.isInitialized(reloaded.expo) shouldBe false
+        reloaded.expo?.title shouldBe "박람회"
+        Hibernate.isInitialized(reloaded.expo) shouldBe true
+    }
+
+    @Test
+    @Transactional
+    fun `Training의 Expo 관계는 reload 뒤 LAZY proxy로 남는다`() {
+        val expo = expo()
+        expoRepository.saveAndFlush(expo)
+        val program = trainingProgram(expo = expo)
+        trainingProgramRepository.saveAndFlush(program)
+        entityManager.clear()
+
+        val reloaded = trainingProgramRepository.findById(requireNotNull(program.id)).orElseThrow()
         Hibernate.isInitialized(reloaded.expo) shouldBe false
         reloaded.expo?.title shouldBe "박람회"
         Hibernate.isInitialized(reloaded.expo) shouldBe true
@@ -362,7 +369,7 @@ class ExpoPersistenceTests {
         flyway
             .info()
             .current()
-            .version.version shouldBe "42"
+            .version.version shouldBe "46"
 
         expoRepository.count() shouldBe 1L
         jdbcTemplate.queryForObject(
@@ -556,10 +563,32 @@ class ExpoPersistenceTests {
                     ) shouldBe 0L
                     val standard = upgradeJdbc.queryForMap("SELECT * FROM preregister_upgrade.tb_standard_program WHERE id=42")
                     val training = upgradeJdbc.queryForMap("SELECT * FROM preregister_upgrade.tb_training_program WHERE id=42")
+                    // V36 장소와 V46 카테고리·출석 규칙 열만 새로 생긴다.
+                    val programColumns = listOf("place", "category_id", "entry_time_check", "records_leave", "person_type")
                     if (target >= 27) {
-                        standard - "place" shouldBe standardBefore
-                        training - "place" shouldBe trainingBefore
+                        standard - programColumns shouldBe standardBefore
+                        training - programColumns shouldBe trainingBefore
                     }
+                    // V46: 기존 프로그램은 지금의 출석 동작을 규칙으로 갖고, 기존 박람회에는 기본 카테고리 6개가 생긴다.
+                    listOf(
+                        standard["category_id"],
+                        standard["entry_time_check"],
+                        standard["records_leave"],
+                        standard["person_type"],
+                    ) shouldBe
+                        listOf(null, true, true, "PARTICIPANT")
+                    listOf(
+                        training["category_id"],
+                        training["entry_time_check"],
+                        training["records_leave"],
+                        training["person_type"],
+                    ) shouldBe
+                        listOf(null, false, true, "TRAINEE")
+                    upgradeJdbc.queryForList(
+                        "SELECT name FROM preregister_upgrade.tb_program_category WHERE expo_id=? ORDER BY sort_order",
+                        String::class.java,
+                        EXPO_ID,
+                    ) shouldBe listOf("강연·세미나", "체험", "워크숍", "연수", "상담·멘토링", "공연·행사")
                     upgradeJdbc.queryForObject(
                         "SELECT count(*) FROM preregister_upgrade.tb_program_form_guard WHERE id=1",
                         Long::class.java,

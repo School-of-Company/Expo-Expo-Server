@@ -4,6 +4,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import team.startup.expo.domain.expo.repository.ExpoRepository
+import team.startup.expo.domain.expo.service.ExpoFeatureSupport
 import team.startup.expo.domain.expo.service.ProgramPolicySupport
 import team.startup.expo.domain.training.presentation.dto.request.ApplyTrainingProgramsWithTraineeRequest
 import team.startup.expo.domain.training.repository.TrainingProgramRepository
@@ -11,6 +12,7 @@ import team.startup.expo.domain.training.service.ApplyTrainingProgramsWithTraine
 import team.startup.expo.domain.training.service.TrainingApplicationSmsService
 import team.startup.expo.domain.training.service.TrainingDependenciesClient
 import team.startup.expo.domain.training.service.TrainingOperationType
+import team.startup.expo.global.common.time.EXPO_TIME_ZONE
 import team.startup.expo.global.exception.ExpectedException
 import java.time.Clock
 import java.time.LocalDate
@@ -22,12 +24,13 @@ import java.time.ZoneId
 class ApplyTrainingProgramsWithTraineeServiceImpl(
     private val expos: ExpoRepository,
     private val policies: ProgramPolicySupport,
+    private val features: ExpoFeatureSupport,
     private val programs: TrainingProgramRepository,
     private val dependencies: TrainingDependenciesClient,
     private val sms: TrainingApplicationSmsService,
     private val transactions: TransactionTemplate,
     // 박람회 날짜는 한국 시간 기준이다. 테스트는 Clock 빈으로 바꾼다.
-    private val clock: Clock = Clock.system(ZoneId.of("Asia/Seoul")),
+    private val clock: Clock = Clock.system(ZoneId.of(EXPO_TIME_ZONE)),
 ) : ApplyTrainingProgramsWithTraineeService {
     override fun execute(
         expoId: String,
@@ -45,20 +48,32 @@ class ApplyTrainingProgramsWithTraineeServiceImpl(
                         throw ExpectedException(HttpStatus.BAD_REQUEST, "해당 박람회는 진행 중인 상태가 아닙니다.")
                     }
                     policies.ensureAvailable(expoId)
+                    // 빈 목록 교체는 기존 신청 철회이므로 기능 OFF여도 허용한다.
+                    if (ids.isNotEmpty()) features.ensureEnabled(expoId, "TRAINING_PROGRAM")
                     if (programs.existsByExpoIdAndPolicyJsonIsNotNull(expoId)) {
                         throw ExpectedException(HttpStatus.CONFLICT, "정책이 설정된 프로그램은 기존 일괄 교체 신청을 사용할 수 없습니다.")
                     }
-                    expo to programs.findAllByIdIn(ids)
+                    expo to programs.findAllByIdInAndExpoId(ids, expoId)
                 },
             )
         val form = dependencies.traineePreFormPeriod(expoId)
         val now = clock.instant()
         if (now < form.startDate || now > form.endDate) throw ExpectedException(HttpStatus.BAD_REQUEST, "사전 등록 기간이 아닙니다.")
-        if (found.size != ids.size || found.any { it.expo?.id != expoId }) {
+        if (found.size != ids.size) {
             throw ExpectedException(HttpStatus.NOT_FOUND, "연수 프로그램을 찾지 못했습니다.")
         }
         dependencies.requireApplicationConfiguration()
-        val traineeId = dependencies.resolveOrCreateTrainee(expoId, request)
+        val traineeId =
+            dependencies.resolveOrCreateTrainee(
+                TrainingDependenciesClient.ResolveOrCreateTraineeRequest(
+                    expoId,
+                    request.trainingId,
+                    request.name,
+                    request.phoneNumber,
+                    request.informationJson,
+                    request.personalInformationStatus,
+                ),
+            )
         sms.execute(expo, traineeId, found, TrainingOperationType.REPLACE)
     }
 }

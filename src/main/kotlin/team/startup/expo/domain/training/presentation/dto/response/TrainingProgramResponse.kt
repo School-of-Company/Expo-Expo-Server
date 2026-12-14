@@ -1,9 +1,11 @@
 package team.startup.expo.domain.training.presentation.dto.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import team.startup.expo.domain.expo.entity.ProgramPersonType
 import team.startup.expo.domain.expo.presentation.dto.request.ProgramPolicyRequest
 import team.startup.expo.domain.expo.presentation.dto.response.ProgramType
 import team.startup.expo.domain.training.entity.Category
+import team.startup.expo.domain.training.entity.TrainingProgram
 import java.util.UUID
 
 data class TrainingProgramResponse(
@@ -31,4 +33,48 @@ data class TrainingProgramResponse(
     val pendingRevision: Long? = null,
     @field:Schema(description = "Session place; null means location to be announced")
     val place: String? = null,
-)
+    @field:Schema(
+        description =
+            "이 프로그램 종류 기능(STANDARD_PROGRAM/TRAINING_PROGRAM)의 실효 값. false면 신규 신청을 받지 않으며(FEATURE_DISABLED) " +
+                "빈 목록·없는 프로그램과 다릅니다. 목록·내부 조회에서만 채웁니다.",
+        example = "true",
+        nullable = true,
+    )
+    val featureEnabled: Boolean? = null,
+    @field:Schema(description = "프로그램 카테고리 식별자. 고르지 않았거나 카테고리가 지워졌으면 null", example = "1", nullable = true)
+    val categoryId: Long?,
+    @field:Schema(description = "입실 시간대 검사 여부", example = "false")
+    val entryTimeCheck: Boolean,
+    @field:Schema(description = "퇴장 기록 여부", example = "true")
+    val recordsLeave: Boolean,
+    @field:Schema(description = "출석 식별자 종류 PARTICIPANT 또는 TRAINEE", example = "TRAINEE")
+    val personType: ProgramPersonType,
+) {
+    companion object {
+        fun from(
+            program: TrainingProgram,
+            expoId: String,
+            policy: ProgramPolicyRequest?,
+            pendingRevision: Long? = null,
+            featureEnabled: Boolean? = null,
+        ): TrainingProgramResponse =
+            TrainingProgramResponse(
+                id = requireNotNull(program.id),
+                title = program.title,
+                place = program.place,
+                expoId = expoId,
+                groupId = program.groupId,
+                policy = policy,
+                revision = program.revision,
+                pendingRevision = pendingRevision,
+                startedAt = program.startedAt,
+                endedAt = program.endedAt,
+                category = program.category,
+                featureEnabled = featureEnabled,
+                categoryId = program.categoryId,
+                entryTimeCheck = program.entryTimeCheck,
+                recordsLeave = program.recordsLeave,
+                personType = program.personType,
+            )
+    }
+}
