@@ -8,28 +8,26 @@ Expo가 박람회별 기능 ON/OFF의 원본이다. 기능 목록과 의존 관�
 
 그룹은 화면 분류일 뿐이다. 그룹을 켠다고 그 안의 기능이 켜지지 않는다. `order`는 응답 `features` 배열 순서다.
 
-| 키 | 라벨 | 그룹 | 선행 | 새 박람회 | 기존 박람회 | 공개 조회 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `PRE_REGISTRATION` | 사전등록 | REGISTRATION 참가 등록 | - | ON | ON | O |
-| `FIELD_REGISTRATION` | 현장등록 | REGISTRATION | - | OFF | ON | O |
-| `COMPANION_REGISTRATION` | 동행자 등록 | REGISTRATION | (사용 경로의 등록 기능, 아래) | OFF | ON | O |
-| `QR_ADMISSION` | QR 입장 | ADMISSION 입장 | - | OFF | ON | O |
-| `PAPER_QR` | 종이 QR 발급 | ADMISSION | `QR_ADMISSION` | OFF | ON | X |
-| `STANDARD_PROGRAM` | 일반 프로그램 | PROGRAM 프로그램 | - | OFF¹ | ON | O |
-| `TRAINING_PROGRAM` | 연수 프로그램 | PROGRAM | - | OFF¹ | ON | O |
-| `STANDARD_ATTENDANCE` | 일반 프로그램 출석 | PROGRAM_ATTENDANCE 프로그램 출석 | `STANDARD_PROGRAM` | OFF | ON | X |
-| `TRAINING_ATTENDANCE` | 연수 프로그램 출석 | PROGRAM_ATTENDANCE | `TRAINING_PROGRAM` | OFF | ON | X |
-| `SURVEY` | 만족도 조사 | SURVEY 만족도·경품 | - | OFF | ON | O |
-| `SURVEY_LOTTERY` | 설문 경품 추첨 | SURVEY | `SURVEY` | OFF | ON | O |
-| `AUTO_NOTIFICATION` | 자동 알림 | NOTIFICATION 알림 | - | OFF | ON | X |
-| `BULK_MESSAGE` | 단체 메시지 | NOTIFICATION | - | OFF | ON | X |
-
-¹ 생성 요청에 그 종류의 프로그램이 있으면 ON으로 만든다(만든 프로그램이 바로 숨지 않게).
+| 키 | 라벨 | 그룹 | 선행 | 기본값 | 공개 조회 |
+| --- | --- | --- | --- | --- | --- |
+| `PRE_REGISTRATION` | 사전등록 | REGISTRATION 참가 등록 | - | ON | O |
+| `FIELD_REGISTRATION` | 현장등록 | REGISTRATION | - | ON | O |
+| `COMPANION_REGISTRATION` | 동행자 등록 | REGISTRATION | (사용 경로의 등록 기능, 아래) | ON | O |
+| `QR_ADMISSION` | QR 입장 | ADMISSION 입장 | - | ON | O |
+| `PAPER_QR` | 종이 QR 발급 | ADMISSION | `QR_ADMISSION` | ON | X |
+| `STANDARD_PROGRAM` | 일반 프로그램 | PROGRAM 프로그램 | - | ON | O |
+| `TRAINING_PROGRAM` | 연수 프로그램 | PROGRAM | - | ON | O |
+| `STANDARD_ATTENDANCE` | 일반 프로그램 출석 | PROGRAM_ATTENDANCE 프로그램 출석 | `STANDARD_PROGRAM` | ON | X |
+| `TRAINING_ATTENDANCE` | 연수 프로그램 출석 | PROGRAM_ATTENDANCE | `TRAINING_PROGRAM` | ON | X |
+| `SURVEY` | 만족도 조사 | SURVEY 만족도·경품 | - | ON | O |
+| `SURVEY_LOTTERY` | 설문 경품 추첨 | SURVEY | `SURVEY` | ON | O |
+| `AUTO_NOTIFICATION` | 자동 알림 | NOTIFICATION 알림 | - | ON | X |
+| `BULK_MESSAGE` | 단체 메시지 | NOTIFICATION | - | ON | X |
 
 - **동행자 등록**: 선행 키를 두지 않는다. 동행자를 받는 요청은 `COMPANION_REGISTRATION`과 그 요청 경로의 등록 기능(사전 `PRE_REGISTRATION`, 현장 `FIELD_REGISTRATION`)이 모두 실효 ON이어야 한다. 둘 다 OFF면 관리자 응답의 준비 상태가 `NEEDS_SETUP`(`NO_REGISTRATION_PATH`)이다.
 - **전화번호 인증**: 기능 행이 아니다. 기존 `participantPhoneVerificationRequired`/`participantPhoneVerificationRevision`을 그대로 쓰며 관리자 응답의 `authentication`에 따로 나온다. 인증번호(OTP) 발송은 `AUTO_NOTIFICATION`·`BULK_MESSAGE`와 무관하다.
 - **경품 추첨**: `SURVEY_LOTTERY` 실효 ON과 Form의 기존 추첨 운영 설정(`/surveys/{expoId}/lottery`의 enabled·번호·순번)은 다른 상태다. 실제 추첨은 둘 다 만족해야 한다. 기능을 켜도 추첨 운영을 시작하지 않는다.
-- **새 박람회 기본값**: 사전등록 ON, 나머지 OFF, 전화 인증은 현재 생성 정책(true) 그대로. 설정 화면(F09)을 공개하기 전에는 `EXPO_FEATURE_NEW_DEFAULTS_ENABLED=false`(기본)라 새 박람회도 모두 ON으로 만든다. 화면 공개와 함께 `true`로 바꾼다.
+- **새 박람회 기본값**: 모든 기능 ON, 전화 인증은 현재 생성 정책(true) 그대로. 기능은 env가 아니라 고객이 기능 설정 화면에서 끈다.
 - **기존 박람회**: V45 이관이 13개 키를 모두 ON으로 넣는다. 행이 없는 키(나중에 추가한 키)는 그 키의 기존 기본값(지금은 모두 ON)으로 읽는다. 이관은 회차·설문·추첨 운영 설정과 전화 인증 값을 바꾸지 않는다.
 - 허용 키는 카탈로그뿐이다. 알 수 없는 키는 400이며 DB에 쓰지 않는다. 카탈로그의 중복 키·없는 선행 키·순환은 앱 시작 때 실패한다(`ExpoFeatureGraph`).
 
@@ -230,7 +228,7 @@ OFF는 **신규 사용**만 막는다. 준비용 관리, 내역 조회, 허용�
 
 ## 새 기능 추가 체크리스트
 
-1. `ExpoFeatureCatalog`에 키(`[A-Z][A-Z0-9_]*`, 바꾸지 않는다)·라벨·설명·그룹·선행 키·`newDefault`·`legacyDefault`(지금 동작 보존이면 `true`)·`participantVisible`을 더한다. 행이 없는 기존 박람회는 `legacyDefault`로 읽으므로 이관이 꼭 필요하지는 않다.
+1. `ExpoFeatureCatalog`에 키(`[A-Z][A-Z0-9_]*`, 바꾸지 않는다)·라벨·설명·그룹·선행 키·`defaultEnabled`(기본 `true`)·`participantVisible`을 더한다. 새 박람회와 행이 없는 기존 박람회는 `defaultEnabled`로 읽으므로 이관이 꼭 필요하지는 않다.
 2. 그 기능을 실제로 쓰는 서비스의 신규 쓰기 진입점마다 정책 검사(위 내부 정책 조회 계약)를 넣고, 준비·내역·취소·이미 얻은 혜택 예외를 행동 표에 적는다.
 3. 프론트 메뉴·라우트(Expo-Client `expoActions`·`expoRoutes`)를 키에 연결한다. 설정 화면은 카탈로그 응답으로 그리므로 행을 따로 만들지 않는다.
 4. 테스트: `docs/expo-feature-examples.json`에 의존 예제를 더하고, 소비 서버에 ON/OFF/조회 장애(503)/구형 응답/보존 예외 테스트를 더한다.

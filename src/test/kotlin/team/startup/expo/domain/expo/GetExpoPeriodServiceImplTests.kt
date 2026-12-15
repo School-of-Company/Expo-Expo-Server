@@ -7,17 +7,17 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.springframework.http.HttpStatus
 import team.startup.expo.domain.expo.entity.Expo
-import team.startup.expo.domain.expo.repository.ExpoFeatureSettingRepository
 import team.startup.expo.domain.expo.repository.ExpoRepository
 import team.startup.expo.domain.expo.service.ExpoFeatureCatalog
 import team.startup.expo.domain.expo.service.ExpoFeatureSupport
 import team.startup.expo.domain.expo.service.impl.GetExpoPeriodServiceImpl
 import team.startup.expo.global.exception.ExpectedException
+import tools.jackson.databind.json.JsonMapper
 import java.util.Optional
 
 class GetExpoPeriodServiceImplTests {
     private val repository = mock(ExpoRepository::class.java)
-    private val service = GetExpoPeriodServiceImpl(repository, ExpoFeatureSupport(mock(ExpoFeatureSettingRepository::class.java), false))
+    private val service = GetExpoPeriodServiceImpl(repository, ExpoFeatureSupport(repository, JsonMapper()))
 
     @Test
     fun `응답에 박람회 장소가 포함된다`() {

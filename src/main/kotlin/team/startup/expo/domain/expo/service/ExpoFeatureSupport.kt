@@ -1,10 +1,8 @@
 package team.startup.expo.domain.expo.service
 
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
 import team.startup.expo.domain.expo.entity.Expo
-import team.startup.expo.domain.expo.entity.ExpoFeatureSetting
 import team.startup.expo.domain.expo.presentation.dto.response.ExpoFeatureAppliedResponse
 import team.startup.expo.domain.expo.presentation.dto.response.ExpoFeatureGroupResponse
 import team.startup.expo.domain.expo.presentation.dto.response.ExpoFeatureReadiness
@@ -14,23 +12,34 @@ import team.startup.expo.domain.expo.presentation.dto.response.ExpoFeatureRespon
 import team.startup.expo.domain.expo.presentation.dto.response.ExpoFeatureSettingsResponse
 import team.startup.expo.domain.expo.presentation.dto.response.ExpoFeatureStateResponse
 import team.startup.expo.domain.expo.presentation.dto.response.ParticipantPhoneVerificationResponse
-import team.startup.expo.domain.expo.repository.ExpoFeatureSettingRepository
+import team.startup.expo.domain.expo.repository.ExpoRepository
 import team.startup.expo.global.exception.ExpectedException
+import tools.jackson.databind.ObjectMapper
 
 // 박람회 기능 선택값 읽기·쓰기. 호출자가 트랜잭션과 박람회 행 락을 잡는다.
 @Component
 class ExpoFeatureSupport(
-    private val settings: ExpoFeatureSettingRepository,
-    // ponytail: 설정 화면(F09)을 공개하기 전까지 새 박람회도 기존처럼 모두 켠다. 화면 공개와 함께 true로 바꾼다.
-    @Value("\${expo.features.new-expo-defaults-enabled:false}") private val newExpoDefaultsEnabled: Boolean,
+    private val expos: ExpoRepository,
+    private val mapper: ObjectMapper,
 ) {
     // 카탈로그 검증(중복·없는 선행 키·순환)이 실패하면 빈 생성과 함께 앱 시작이 실패한다.
     init {
         ExpoFeatureCatalog.definitions
     }
 
-    fun configured(expoId: String): Map<String, Boolean> =
-        ExpoFeatureCatalog.configured(settings.findAllByExpoId(expoId).associate { it.featureKey to it.enabled })
+    fun configured(expoId: String): Map<String, Boolean> = ExpoFeatureCatalog.configured(stored(expoId))
+
+    // tb_expo.features(JSONB). 지금은 불리언만 읽고, 다른 모양의 값은 없는 키처럼 기본값을 따른다.
+    private fun stored(expoId: String): Map<String, Boolean> =
+        expos
+            .featuresJson(expoId)
+            ?.let { json ->
+                mapper
+                    .readTree(json)
+                    .properties()
+                    .filter { it.value.isBoolean }
+                    .associate { it.key to it.value.booleanValue() }
+            }.orEmpty()
 
     fun effective(expoId: String): Map<String, Boolean> = ExpoFeatureCatalog.effective(configured(expoId))
 
@@ -61,28 +70,18 @@ class ExpoFeatureSupport(
         }
     }
 
-    // 새 박람회 기본값. 생성 요청에 프로그램이 있으면 그 종류의 프로그램 기능을 켜서 만든 프로그램이 바로 숨지 않게 한다.
-    fun initialize(
-        expoId: String,
-        hasStandardPrograms: Boolean,
-        hasTrainingPrograms: Boolean,
-    ) {
-        val defaults = ExpoFeatureCatalog.defaults(newExpo = newExpoDefaultsEnabled).toMutableMap()
-        if (hasStandardPrograms) defaults["STANDARD_PROGRAM"] = true
-        if (hasTrainingPrograms) defaults["TRAINING_PROGRAM"] = true
-        save(expoId, defaults)
+    // 새 박람회는 모든 기능을 켜고 시작한다. 고객이 기능 설정 화면에서 끈다.
+    fun initialize(expoId: String) {
+        save(expoId, ExpoFeatureCatalog.defaults())
     }
 
     fun save(
         expoId: String,
         values: Map<String, Boolean>,
     ) {
-        val existing = settings.findAllByExpoId(expoId).associateBy { it.featureKey }
-        settings.saveAllAndFlush(
-            values.map { (key, enabled) ->
-                existing[key]?.also { it.enabled = enabled } ?: ExpoFeatureSetting(expoId, key, enabled)
-            },
-        )
+        if (expos.mergeFeatures(expoId, mapper.writeValueAsString(values)) == 0) {
+            throw ExpectedException(HttpStatus.NOT_FOUND, "박람회를 찾지 못 했습니다.")
+        }
     }
 
     // 관리자 응답. 프로그램 준비 상태는 ExpoFeatureReadinessSupport.attach가 락 밖에서 더한다.

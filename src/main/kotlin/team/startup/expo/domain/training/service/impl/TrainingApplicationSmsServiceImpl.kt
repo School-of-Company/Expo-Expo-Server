@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import team.startup.expo.domain.expo.entity.Expo
+import team.startup.expo.domain.expo.service.ExpoFeatureSupport
 import team.startup.expo.domain.training.entity.TrainingProgram
 import team.startup.expo.domain.training.service.TrainingApplicationCommand
 import team.startup.expo.domain.training.service.TrainingApplicationSmsService
@@ -22,6 +23,7 @@ class TrainingApplicationSmsServiceImpl(
     @Value("\${expo.training.sms.enabled}") private val enabled: Boolean,
     private val outbox: TrainingSmsOutboxSupport,
     private val dependencies: TrainingDependenciesClient,
+    private val features: ExpoFeatureSupport,
 ) : TrainingApplicationSmsService {
     private val logger = LoggerFactory.getLogger(javaClass)
 
@@ -50,7 +52,9 @@ class TrainingApplicationSmsServiceImpl(
             )
         val operation =
             try {
-                outbox.prepare(command, type, text.takeIf { enabled && sendSms && programs.isNotEmpty() })
+                // Notification은 CUSTOM 문자에 AUTO_NOTIFICATION을 다시 확인하지 않으므로 여기서 막는다(#282).
+                val notify = enabled && sendSms && programs.isNotEmpty() && autoNotification(expo.id)
+                outbox.prepare(command, type, text.takeIf { notify })
             } catch (exception: ExpectedException) {
                 throw exception
             } catch (exception: Exception) {
@@ -79,6 +83,11 @@ class TrainingApplicationSmsServiceImpl(
             record(operation.eventId) { outbox.pending(operation) }
         }
     }
+
+    private fun autoNotification(expoId: String): Boolean =
+        features.enabled(expoId, "AUTO_NOTIFICATION").also {
+            if (!it) logger.info("Training SMS skipped: expoId={}, reason=AUTO_NOTIFICATION_OFF", expoId)
+        }
 
     private fun record(
         eventId: String,

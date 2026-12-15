@@ -72,11 +72,7 @@ class CreateExpoServiceImpl(
                     )
                 expoRepository.saveAndFlush(expo)
                 categories.seedDefaults(expo.id)
-                features.initialize(
-                    expo.id,
-                    request.addStandardProRequestDto.isNotEmpty(),
-                    request.addTrainingProRequestDto.isNotEmpty(),
-                )
+                features.initialize(expo.id)
                 events.changed(expo.id)
                 val creatorId =
                     admins.currentAdminId() ?: throw ExpectedException(HttpStatus.UNAUTHORIZED, "인증이 필요합니다.")
