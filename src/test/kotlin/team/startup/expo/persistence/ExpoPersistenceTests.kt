@@ -369,7 +369,7 @@ class ExpoPersistenceTests {
         flyway
             .info()
             .current()
-            .version.version shouldBe "46"
+            .version.version shouldBe "47"
 
         expoRepository.count() shouldBe 1L
         jdbcTemplate.queryForObject(
