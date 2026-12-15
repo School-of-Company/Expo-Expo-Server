@@ -3,18 +3,18 @@ package team.startup.expo.domain.expo
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
-import org.mockito.ArgumentMatchers.anyList
+import org.mockito.ArgumentMatchers.anyString
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.springframework.http.HttpStatus
-import team.startup.expo.domain.expo.entity.ExpoFeatureSetting
-import team.startup.expo.domain.expo.repository.ExpoFeatureSettingRepository
+import team.startup.expo.domain.expo.repository.ExpoRepository
 import team.startup.expo.domain.expo.service.ExpoFeatureCatalog
 import team.startup.expo.domain.expo.service.ExpoFeatureDefinition
 import team.startup.expo.domain.expo.service.ExpoFeatureGraph
 import team.startup.expo.domain.expo.service.ExpoFeatureGroup
 import team.startup.expo.domain.expo.service.ExpoFeatureSupport
 import team.startup.expo.global.exception.ExpectedException
+import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.io.File
@@ -91,15 +91,25 @@ class ExpoFeatureCatalogTests {
 
     @Test
     fun `새 박람회는 모든 기능을 켜고 시작한다`() {
-        val repository = mock(ExpoFeatureSettingRepository::class.java)
+        val repository = mock(ExpoRepository::class.java)
         var saved: Map<String, Boolean> = emptyMap()
-        `when`(repository.saveAllAndFlush(anyList<ExpoFeatureSetting>())).thenAnswer { invocation ->
-            saved = invocation.getArgument<List<ExpoFeatureSetting>>(0).associate { it.featureKey to it.enabled }
-            invocation.getArgument<List<ExpoFeatureSetting>>(0)
+        `when`(repository.mergeFeatures(anyString(), anyString())).thenAnswer { invocation ->
+            saved = JsonMapper().readValue(invocation.getArgument<String>(1), object : TypeReference<Map<String, Boolean>>() {})
+            1
         }
-        ExpoFeatureSupport(repository).initialize("expo")
+        ExpoFeatureSupport(repository, JsonMapper()).initialize("expo")
         saved.keys shouldBe ExpoFeatureCatalog.keys
         saved.values.all { it } shouldBe true
+    }
+
+    @Test
+    fun `저장된 JSON에 없는 키나 불리언이 아닌 값은 기본값(ON)을 따른다`() {
+        val repository = mock(ExpoRepository::class.java)
+        `when`(repository.featuresJson("expo")).thenReturn("""{"SURVEY": false, "PAPER_QR": {"mode": "x"}}""")
+        val configured = ExpoFeatureSupport(repository, JsonMapper()).configured("expo")
+        configured.getValue("SURVEY") shouldBe false
+        configured.getValue("PAPER_QR") shouldBe true
+        configured.getValue("QR_ADMISSION") shouldBe true
     }
 
     private fun graph(example: JsonNode): ExpoFeatureGraph =
