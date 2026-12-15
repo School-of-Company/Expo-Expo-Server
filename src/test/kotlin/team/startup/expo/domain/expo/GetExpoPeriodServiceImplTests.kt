@@ -17,7 +17,7 @@ import java.util.Optional
 
 class GetExpoPeriodServiceImplTests {
     private val repository = mock(ExpoRepository::class.java)
-    private val service = GetExpoPeriodServiceImpl(repository, ExpoFeatureSupport(mock(ExpoFeatureSettingRepository::class.java), false))
+    private val service = GetExpoPeriodServiceImpl(repository, ExpoFeatureSupport(mock(ExpoFeatureSettingRepository::class.java)))
 
     @Test
     fun `응답에 박람회 장소가 포함된다`() {

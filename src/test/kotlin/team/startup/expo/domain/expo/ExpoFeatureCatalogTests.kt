@@ -85,30 +85,21 @@ class ExpoFeatureCatalogTests {
                 "TRAINING_ATTENDANCE" to listOf("TRAINING_PROGRAM"),
                 "SURVEY_LOTTERY" to listOf("SURVEY"),
             )
-        // 새 박람회는 사전등록만 ON, 행이 없는 기존 박람회는 모두 ON.
-        ExpoFeatureCatalog.defaults(newExpo = true).filterValues { it }.keys shouldBe setOf("PRE_REGISTRATION")
+        // 행이 없는 기존 박람회는 모두 ON.
         ExpoFeatureCatalog.configured(emptyMap()).values.all { it } shouldBe true
     }
 
     @Test
-    fun `새 박람회 기본값은 플래그가 켜지면 사전등록만 ON이고 생성 요청에 있는 프로그램 종류는 함께 켠다`() {
-        fun initialized(
-            newDefaults: Boolean,
-            standard: Boolean,
-        ): Map<String, Boolean> {
-            val repository = mock(ExpoFeatureSettingRepository::class.java)
-            var saved: Map<String, Boolean> = emptyMap()
-            `when`(repository.saveAllAndFlush(anyList<ExpoFeatureSetting>())).thenAnswer { invocation ->
-                saved = invocation.getArgument<List<ExpoFeatureSetting>>(0).associate { it.featureKey to it.enabled }
-                invocation.getArgument<List<ExpoFeatureSetting>>(0)
-            }
-            ExpoFeatureSupport(repository, newDefaults).initialize("expo", hasStandardPrograms = standard, hasTrainingPrograms = false)
-            return saved
+    fun `새 박람회는 모든 기능을 켜고 시작한다`() {
+        val repository = mock(ExpoFeatureSettingRepository::class.java)
+        var saved: Map<String, Boolean> = emptyMap()
+        `when`(repository.saveAllAndFlush(anyList<ExpoFeatureSetting>())).thenAnswer { invocation ->
+            saved = invocation.getArgument<List<ExpoFeatureSetting>>(0).associate { it.featureKey to it.enabled }
+            invocation.getArgument<List<ExpoFeatureSetting>>(0)
         }
-        initialized(newDefaults = true, standard = false).filterValues { it }.keys shouldBe setOf("PRE_REGISTRATION")
-        initialized(newDefaults = true, standard = true).filterValues { it }.keys shouldBe setOf("PRE_REGISTRATION", "STANDARD_PROGRAM")
-        initialized(newDefaults = false, standard = false).values.all { it } shouldBe true
-        initialized(newDefaults = false, standard = false).keys shouldBe ExpoFeatureCatalog.keys
+        ExpoFeatureSupport(repository).initialize("expo")
+        saved.keys shouldBe ExpoFeatureCatalog.keys
+        saved.values.all { it } shouldBe true
     }
 
     private fun graph(example: JsonNode): ExpoFeatureGraph =
