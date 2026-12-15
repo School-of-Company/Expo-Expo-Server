@@ -1,6 +1,5 @@
 package team.startup.expo.domain.expo.service
 
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
 import team.startup.expo.domain.expo.entity.Expo
@@ -21,8 +20,6 @@ import team.startup.expo.global.exception.ExpectedException
 @Component
 class ExpoFeatureSupport(
     private val settings: ExpoFeatureSettingRepository,
-    // ponytail: 설정 화면(F09)을 공개하기 전까지 새 박람회도 기존처럼 모두 켠다. 화면 공개와 함께 true로 바꾼다.
-    @Value("\${expo.features.new-expo-defaults-enabled:false}") private val newExpoDefaultsEnabled: Boolean,
 ) {
     // 카탈로그 검증(중복·없는 선행 키·순환)이 실패하면 빈 생성과 함께 앱 시작이 실패한다.
     init {
@@ -61,16 +58,9 @@ class ExpoFeatureSupport(
         }
     }
 
-    // 새 박람회 기본값. 생성 요청에 프로그램이 있으면 그 종류의 프로그램 기능을 켜서 만든 프로그램이 바로 숨지 않게 한다.
-    fun initialize(
-        expoId: String,
-        hasStandardPrograms: Boolean,
-        hasTrainingPrograms: Boolean,
-    ) {
-        val defaults = ExpoFeatureCatalog.defaults(newExpo = newExpoDefaultsEnabled).toMutableMap()
-        if (hasStandardPrograms) defaults["STANDARD_PROGRAM"] = true
-        if (hasTrainingPrograms) defaults["TRAINING_PROGRAM"] = true
-        save(expoId, defaults)
+    // 새 박람회는 모든 기능을 켜고 시작한다. 고객이 기능 설정 화면에서 끈다.
+    fun initialize(expoId: String) {
+        save(expoId, ExpoFeatureCatalog.defaults())
     }
 
     fun save(

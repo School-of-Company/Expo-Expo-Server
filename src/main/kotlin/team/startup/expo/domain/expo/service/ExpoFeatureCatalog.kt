@@ -15,7 +15,7 @@ enum class ExpoFeatureGroup(
 }
 
 // 박람회 기능 한 개. 그룹은 화면 분류일 뿐이며 그룹 ON으로 하위 기능을 켜지 않는다(docs/expo-feature-settings.md).
-// legacyDefault: 행이 없는 기존 박람회의 값(종전 동작 보존). newDefault: 새 박람회 기본값.
+// defaultEnabled: 새 박람회와 행이 없는 기존 박람회의 값. 고객이 기능 설정 화면에서 끈다.
 // participantVisible: 참가자 공개 조회(/expo/{id}/public)에 실효 값을 내보낸다.
 data class ExpoFeatureDefinition(
     val key: String,
@@ -23,8 +23,7 @@ data class ExpoFeatureDefinition(
     val description: String,
     val group: ExpoFeatureGroup,
     val requires: List<String> = emptyList(),
-    val newDefault: Boolean = false,
-    val legacyDefault: Boolean = true,
+    val defaultEnabled: Boolean = true,
     val participantVisible: Boolean = true,
 )
 
@@ -47,18 +46,14 @@ open class ExpoFeatureGraph(
 
     fun definition(key: String): ExpoFeatureDefinition = byKey[key] ?: throw ExpectedException(HttpStatus.BAD_REQUEST, "알 수 없는 기능입니다: $key")
 
-    // 저장 행이 없는 키는 legacyDefault로 채운다. 카탈로그에서 빠진 키는 버린다.
+    // 저장 행이 없는 키는 defaultEnabled로 채운다. 카탈로그에서 빠진 키는 버린다.
     fun configured(stored: Map<String, Boolean>): Map<String, Boolean> =
         definitions.associate {
             it.key to
-                (stored[it.key] ?: it.legacyDefault)
+                (stored[it.key] ?: it.defaultEnabled)
         }
 
-    fun defaults(newExpo: Boolean): Map<String, Boolean> =
-        definitions.associate {
-            it.key to
-                if (newExpo) it.newDefault else it.legacyDefault
-        }
+    fun defaults(): Map<String, Boolean> = configured(emptyMap())
 
     // 선택값이 ON이고 모든 선행 기능이 실효 ON일 때만 실효 ON이다.
     fun effective(configured: Map<String, Boolean>): Map<String, Boolean> {
@@ -148,7 +143,6 @@ object ExpoFeatureCatalog : ExpoFeatureGraph(
             "사전등록",
             "행사 전에 참가자가 온라인으로 등록합니다.",
             ExpoFeatureGroup.REGISTRATION,
-            newDefault = true,
         ),
         ExpoFeatureDefinition("FIELD_REGISTRATION", "현장등록", "행사 당일 현장에서 참가자를 등록합니다.", ExpoFeatureGroup.REGISTRATION),
         ExpoFeatureDefinition(
