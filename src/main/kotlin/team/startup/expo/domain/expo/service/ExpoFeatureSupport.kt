@@ -79,7 +79,9 @@ class ExpoFeatureSupport(
         expoId: String,
         values: Map<String, Boolean>,
     ) {
-        expos.mergeFeatures(expoId, mapper.writeValueAsString(values))
+        if (expos.mergeFeatures(expoId, mapper.writeValueAsString(values)) == 0) {
+            throw ExpectedException(HttpStatus.NOT_FOUND, "박람회를 찾지 못 했습니다.")
+        }
     }
 
     // 관리자 응답. 프로그램 준비 상태는 ExpoFeatureReadinessSupport.attach가 락 밖에서 더한다.
