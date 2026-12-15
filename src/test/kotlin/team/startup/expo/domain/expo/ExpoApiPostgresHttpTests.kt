@@ -1394,7 +1394,7 @@ class ExpoApiPostgresHttpTests {
 
         val statistics = entityManagerFactory.unwrap(SessionFactory::class.java).statistics
         statistics.clear()
-        // 기존 3개 + 기능 설정 1개(tb_expo.features, featureEnabled). 회차 수와 무관하다.
+        // 기존 3개 + 기능 설정 1개(tb_expo_feature, featureEnabled). 회차 수와 무관하다.
         val standardResponse = request("/standard/program/$expoId", "GET")
         statistics.prepareStatementCount shouldBe 4L
         statistics.clear()

@@ -44,17 +44,6 @@ interface ExpoRepository : JpaRepository<Expo, String> {
     )
     fun eventState(expoId: String): String?
 
-    @Query("SELECT features::text FROM tb_expo WHERE id=:expoId", nativeQuery = true)
-    fun featuresJson(expoId: String): String?
-
-    // 보낸 키만 덮어쓴다. 다른 키는 그대로 남는다.
-    @Modifying(flushAutomatically = true)
-    @Query("UPDATE tb_expo SET features = features || CAST(:json AS jsonb) WHERE id=:expoId", nativeQuery = true)
-    fun mergeFeatures(
-        expoId: String,
-        json: String,
-    ): Int
-
     @Query("select expo.id from Expo expo where expo.id > :after order by expo.id")
     fun findIdsAfter(
         after: String,
