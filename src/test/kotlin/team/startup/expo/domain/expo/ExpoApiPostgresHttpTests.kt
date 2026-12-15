@@ -1872,6 +1872,30 @@ class ExpoApiPostgresHttpTests {
     ): HttpResponse<String> =
         request("/internal/expo/$expoId/standard-programs/$programId", "GET", authority = null, internalToken = "test-internal-token")
 
+    @Test
+    fun `기능 설정 PATCH는 보낸 키만 바꾸고 features JSON의 다른 키는 그대로 둔다`() {
+        val expoId = createExpo()
+        // 카탈로그에 없는 키도 병합(||) 뒤에 남아야 한다.
+        jdbcTemplate.update("UPDATE tb_expo SET features = features || '{\"LEGACY_KEY\": \"keep\"}'::jsonb WHERE id=?", expoId)
+        val stored = {
+            objectMapper.readTree(
+                jdbcTemplate.queryForObject("SELECT features::text FROM tb_expo WHERE id=?", String::class.java, expoId),
+            )
+        }
+        val before = stored() as ObjectNode
+        before.get("AUTO_NOTIFICATION").asBoolean() shouldBe true
+
+        val response =
+            request(
+                "/expo/$expoId/features",
+                "PATCH",
+                """{"expectedRevision":0,"changes":[{"key":"AUTO_NOTIFICATION","enabled":false}]}""",
+            )
+
+        response.statusCode() shouldBe 200
+        stored() shouldBe before.deepCopy().put("AUTO_NOTIFICATION", false)
+    }
+
     private fun postExpo(
         body: String,
         authority: String? = null,
