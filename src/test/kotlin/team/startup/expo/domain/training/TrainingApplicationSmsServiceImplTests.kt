@@ -1,10 +1,13 @@
 package team.startup.expo.domain.training
 
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import org.springframework.http.HttpStatus
 import team.startup.expo.domain.expo.entity.Expo
 import team.startup.expo.domain.expo.service.ExpoFeatureSupport
 import team.startup.expo.domain.training.entity.Category
@@ -14,6 +17,7 @@ import team.startup.expo.domain.training.service.TrainingOperation
 import team.startup.expo.domain.training.service.TrainingOperationType
 import team.startup.expo.domain.training.service.TrainingSmsOutboxSupport
 import team.startup.expo.domain.training.service.impl.TrainingApplicationSmsServiceImpl
+import team.startup.expo.global.exception.ExpectedException
 import java.time.Instant
 
 class TrainingApplicationSmsServiceImplTests {
@@ -50,5 +54,35 @@ class TrainingApplicationSmsServiceImplTests {
         apply(autoNotification = false)
 
         texts shouldBe listOf(null)
+    }
+
+    @Test
+    fun `env 문자 플래그가 꺼져 있으면 기능 값을 읽지 않는다`() {
+        TrainingApplicationSmsServiceImpl(false, outbox, dependencies, features)
+            .execute(expo, 7, listOf(program), TrainingOperationType.REPLACE, sendSms = true)
+
+        verifyNoInteractions(features)
+        texts shouldBe listOf(null)
+    }
+
+    @Test
+    fun `문자를 보내지 않는 호출이면 기능 값을 읽지 않는다`() {
+        service.execute(expo, 7, listOf(program), TrainingOperationType.REPLACE, sendSms = false)
+
+        verifyNoInteractions(features)
+        texts shouldBe listOf(null)
+    }
+
+    @Test
+    fun `기능 값 읽기가 실패하면 503으로 응답한다`() {
+        `when`(features.enabled("expo-1", "AUTO_NOTIFICATION")).thenThrow(IllegalStateException("db down"))
+
+        val exception =
+            assertThrows(ExpectedException::class.java) {
+                service.execute(expo, 7, listOf(program), TrainingOperationType.REPLACE, sendSms = true)
+            }
+
+        exception.status shouldBe HttpStatus.SERVICE_UNAVAILABLE
+        texts shouldBe emptyList<String?>()
     }
 }
