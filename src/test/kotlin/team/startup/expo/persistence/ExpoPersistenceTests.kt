@@ -369,7 +369,7 @@ class ExpoPersistenceTests {
         flyway
             .info()
             .current()
-            .version.version shouldBe "46"
+            .version.version shouldBe "47"
 
         expoRepository.count() shouldBe 1L
         jdbcTemplate.queryForObject(
@@ -634,6 +634,50 @@ class ExpoPersistenceTests {
                     connection.createStatement().use { it.execute("DROP SCHEMA IF EXISTS preregister_upgrade CASCADE") }
                 }
             }
+        }
+    }
+
+    @Test
+    fun `V47은 tb_expo_feature 행을 features JSON으로 복사하고 행이 없는 박람회는 빈 객체로 둔다`() {
+        val migrator = { version: String? ->
+            Flyway
+                .configure()
+                .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+                .schemas("feature_jsonb_upgrade")
+                .apply { if (version != null) target(version) }
+                .load()
+        }
+        val upgradeJdbc = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
+        try {
+            migrator("46").migrate()
+            listOf(EXPO_ID, EXPO_B_ID).forEach { id ->
+                upgradeJdbc.update(
+                    """INSERT INTO feature_jsonb_upgrade.tb_expo (id,title,description,started_day,finished_day,location,x,y,application_person,yesterday_application_person)
+                       VALUES (?,'박람회','설명','2026-10-31','2026-11-01','광주','127','37',0,0)""",
+                    id,
+                )
+            }
+            upgradeJdbc.update(
+                "INSERT INTO feature_jsonb_upgrade.tb_expo_feature (expo_id,feature_key,enabled) VALUES (?,'SURVEY',false),(?,'PAPER_QR',true)",
+                EXPO_ID,
+                EXPO_ID,
+            )
+
+            migrator(null).migrate()
+
+            val features = { id: String ->
+                upgradeJdbc.queryForObject(
+                    "SELECT features::text FROM feature_jsonb_upgrade.tb_expo WHERE id=?",
+                    String::class.java,
+                    id,
+                )
+            }
+            features(EXPO_ID) shouldBe """{"SURVEY": false, "PAPER_QR": true}"""
+            features(EXPO_B_ID) shouldBe "{}"
+            // 롤백 때 이전 코드가 읽도록 옛 테이블과 행이 남는다.
+            upgradeJdbc.queryForObject("SELECT count(*) FROM feature_jsonb_upgrade.tb_expo_feature", Long::class.java) shouldBe 2L
+        } finally {
+            upgradeJdbc.execute("DROP SCHEMA IF EXISTS feature_jsonb_upgrade CASCADE")
         }
     }
 
