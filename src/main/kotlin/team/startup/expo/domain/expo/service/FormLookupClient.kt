@@ -1,5 +1,7 @@
 package team.startup.expo.domain.expo.service
 
+import io.micrometer.context.ContextExecutorService
+import io.micrometer.context.ContextSnapshotFactory
 import jakarta.annotation.PreDestroy
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Lazy
@@ -19,7 +21,8 @@ class FormLookupClient(
     @Lazy private val forms: PublicFormClient,
     private val breakers: DownstreamCircuitBreakers,
 ) {
-    private val lookupExecutor = Executors.newFixedThreadPool(8)
+    // 요청 스레드의 trace 컨텍스트를 작업 스레드로 넘긴다. 없으면 Form 호출이 요청과 다른 새 trace(traceparent)로 나간다
+    private val lookupExecutor = ContextExecutorService.wrap(Executors.newFixedThreadPool(8), ContextSnapshotFactory.builder().build())
 
     fun requireConfiguration() {
         if (formServiceUrl.isBlank()) {
